@@ -1,0 +1,35 @@
+openapi: 3.0.3
+info:
+  title: 授权药品目录导出
+  version: '1.0'
+paths:
+  /api/spd-instances/{instanceId}/drugs/export:
+    get:
+      summary: 导出当前用户获授权供应商范围内的筛选目录
+      description: MCP要求drugs:read和drugs:export；SPD验证完整GET签名及独立can_export授权。无业务写入和自动重试。文件由SPD生成，MCP仅代理。最大5000条、10MiB，超过限制返回413而非截断。
+      parameters:
+        - {name: instanceId, in: path, required: true, schema: {type: string}}
+        - {name: keyword, in: query, schema: {type: string, maxLength: 100}}
+        - {name: dosageForm, in: query, schema: {type: string, maxLength: 64}}
+        - {name: productCategory, in: query, schema: {type: string, maxLength: 32}}
+      responses:
+        '200':
+          description: XLSX附件，no-store及nosniff；空范围返回只有列头的文件。包含基础目录白名单，不包含库存、患者、其他供应商合同。
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: {type: string, format: binary}
+        '400': {description: 筛选条件无效，例如超过长度限制}
+        '401': {description: MCP登录失效}
+        '403': {description: 缺少本地导出权限、身份绑定或SPD独立授权}
+        '413': {description: 超过5000条或10MiB，请缩小筛选范围}
+        '502': {description: SPD服务故障、文件不完整或响应格式不符合约定}
+  /api/v1/integration/mcp/drugs/export:
+    get:
+      summary: SPD受限导出门面
+      description: 同上筛选参数。既有MCP只读HMAC覆盖方法、完整原始路径及查询串、客户端、租户、用户、供应商、时间和nonce。签名无效401，缺can_export为403。每次读取当前启用绑定与ACTIVE供应关系，禁止浏览器自报supplierId。文件数据来自SPD实时查询。文本按Excel字符串类型写入，不解释为公式。
+      responses:
+        '200': {description: 有长度的XLSX附件}
+        '400': {description: 无效筛选}
+        '401': {description: 签名无效、过期或重放}
+        '403': {description: 无独立导出授权}
+        '413': {description: 超出完整导出上限}

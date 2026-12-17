@@ -17,28 +17,34 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/suppliers")
 public class SupplierController {
   private final SupplierService supplierService;
+  private final com.spd.mcp.api.masterdata.MasterDataController master;
 
-  public SupplierController(SupplierService supplierService) {
+  public SupplierController(SupplierService supplierService,com.spd.mcp.api.masterdata.MasterDataController master) {
+    this.master=master;
     this.supplierService = supplierService;
   }
 
   @GetMapping
-  public ApiResponse<List<SupplierDto>> list() {
-    return ApiResponse.success(supplierService.findAll());
+  public Object list() {
+    return master.suppliers();
   }
 
+  @com.spd.mcp.api.auth.RequirePermission("integration:manage")
   @PostMapping
-  public ApiResponse<SupplierDto> create(@Valid @RequestBody SupplierRequest request) {
-    return ApiResponse.success(supplierService.create(request));
+  public Object create(@RequestBody com.fasterxml.jackson.databind.JsonNode request) {
+    return master.createSupplier(request);
   }
 
+  @com.spd.mcp.api.auth.RequirePermission("integration:manage")
   @PutMapping("/{id}")
-  public ApiResponse<SupplierDto> update(@PathVariable long id, @Valid @RequestBody SupplierRequest request) {
-    return ApiResponse.success(supplierService.update(id, request));
+  public Object update(@PathVariable long id, @RequestBody com.fasterxml.jackson.databind.JsonNode request) {
+    return master.updateSupplier(id, request);
   }
 
+  @com.spd.mcp.api.auth.RequirePermission("suppliers:delete")
   @DeleteMapping
   public ApiResponse<Map<String, Object>> delete(@RequestBody Map<String, List<Long>> request) {
+    master.requireAdmin();
     List<Long> ids = request.getOrDefault("ids", List.of());
     supplierService.delete(ids);
     return ApiResponse.success(Map.of("deleted", ids.size()));

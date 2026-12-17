@@ -19,8 +19,8 @@ public class LicenseRepository {
   }
 
   public List<LicenseDto> search(long tenantId, LicenseSearchRequest request) {
-    if (request == null || !request.hasAnyCondition()) {
-      return List.of();
+    if (!request.hasAnyCondition()) {
+      return searchStoredLicenses(tenantId, request);
     }
 
     List<LicenseDto> result = new ArrayList<>();
@@ -120,7 +120,7 @@ public class LicenseRepository {
     appendLike(sql, params, "pr.registration_no", request.registrationNo());
     appendLike(sql, params, "pr.hospital_contract_code", request.contractCode());
     appendLike(sql, params, "l.license_code", request.licenseCode());
-    sql.append(" ORDER BY l.updated_time DESC LIMIT 100");
+    sql.append(" ORDER BY l.updated_time DESC, l.id DESC");
     return jdbcTemplate.query(sql.toString(), this::mapLicense, params.toArray());
   }
 
@@ -144,6 +144,17 @@ public class LicenseRepository {
         WHERE l.tenant_id = ? AND l.id = ? AND l.deleted = 0
         """;
     return jdbcTemplate.query(sql, this::mapLicense, tenantId, id).stream().findFirst();
+  }
+
+  public boolean updateDetails(long tenantId, long id, LocalDate expiryDate, String remark) {
+    Date date = expiryDate == null ? null : Date.valueOf(expiryDate);
+    return jdbcTemplate.update("""
+        UPDATE biz_license
+        SET expiry_date = COALESCE(?, expiry_date), remark = COALESCE(?, remark),
+            updated_time = CURRENT_TIMESTAMP
+        WHERE tenant_id = ? AND id = ? AND deleted = 0
+          AND (? IS NULL OR issue_date < ?)
+        """, date, remark, tenantId, id, date, date) > 0;
   }
 
   public void insert(long tenantId, long id, LicenseRequest request) {

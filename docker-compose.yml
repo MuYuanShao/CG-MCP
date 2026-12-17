@@ -30,6 +30,9 @@ services:
       dockerfile: Dockerfile
     container_name: spd-api
     restart: unless-stopped
+    env_file:
+      - path: ${SPD_DRUG_BACKEND_ENV_FILE:-.env.drug-backend}
+        required: false
     environment:
       SERVER_PORT: 8080
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
@@ -44,7 +47,19 @@ services:
       APP_ADMIN_USERNAME: ${APP_ADMIN_USERNAME:-root}
       APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD:?APP_ADMIN_PASSWORD is required}
       APP_AUTH_TOKEN_SECRET: ${APP_AUTH_TOKEN_SECRET:?APP_AUTH_TOKEN_SECRET is required}
+      APP_LICENSE_UPLOAD_DIR: ${APP_LICENSE_UPLOAD_DIR:-/api/uploads/licenses}
       SPD_PR_MAIN_TOKEN: ${SPD_PR_MAIN_TOKEN:-}
+      APP_DRUG_REMOTE_ALLOWED_BASES: ${APP_DRUG_REMOTE_ALLOWED_BASES:-http://localhost:8080,http://127.0.0.1:8080}
+      HX_MATERIAL_TENANT_ID: ${HX_MATERIAL_TENANT_ID:-}
+      HX_MATERIAL_INSTANCE_ID: ${HX_MATERIAL_INSTANCE_ID:-}
+      HX_MATERIAL_BASE_URL: ${HX_MATERIAL_BASE_URL:-}
+      HX_MATERIAL_API_KEY: ${HX_MATERIAL_API_KEY:-}
+      HX_MATERIAL_SECRET_KEY: ${HX_MATERIAL_SECRET_KEY:-}
+      HX_MATERIAL_ALLOW_HTTP_TEST: ${HX_MATERIAL_ALLOW_HTTP_TEST:-false}
+    volumes:
+      - type: volume
+        source: spd_license_uploads
+        target: ${APP_LICENSE_UPLOAD_DIR:-/api/uploads/licenses}
     depends_on:
       mysql:
         condition: service_healthy
@@ -78,3 +93,4 @@ services:
 
 volumes:
   spd_mysql_data:
+  spd_license_uploads:

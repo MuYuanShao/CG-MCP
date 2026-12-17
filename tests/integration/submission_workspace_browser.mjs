@@ -1,0 +1,43 @@
+import fs from 'node:fs';import assert from 'node:assert/strict';
+import {chromium,expect} from '@playwright/test';import {env} from './master_live_support.mjs';
+const evidence={checks:[],pageErrors:[],drugWrites:[]};let browser,page;
+try{
+ browser=await chromium.launch({channel:'chrome',headless:true,args:['--renderer-process-limit=1','--js-flags=--max-old-space-size=128']});
+ page=await browser.newPage({viewport:{width:1440,height:1050}});page.on('pageerror',e=>evidence.pageErrors.push(e.message));
+ page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/spd-instances/')&&!['GET','HEAD','OPTIONS'].includes(r.method()))evidence.drugWrites.push({method:r.method(),path:new URL(r.url()).pathname});});
+ await page.goto('http://localhost:17173/');await page.getByPlaceholder('请输入用户名',{exact:true}).fill('testMCP');await page.getByPlaceholder('请输入密码',{exact:true}).fill(env.MCP_TEST_PASSWORD);await page.getByRole('button',{name:/登\s*录/}).click();
+ await expect(page.getByRole('button',{name:'药品资料申报',exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'药品目录',exact:true}).click();
+ await page.getByRole('button',{name:'新增药品',exact:true}).click();
+ const workspace=page.getByRole('dialog',{name:'新增药品',exact:true});
+ await workspace.getByRole('combobox',{name:'提交审批至',exact:true}).selectOption('spd-z-local-drugs');
+ const tabs=workspace.getByRole('tablist',{name:'药品资料申报板块'});
+ await expect(tabs.getByRole('tab',{name:'资料申报',exact:true})).toHaveAttribute('aria-selected','true');
+ assert.deepEqual(await tabs.getByRole('tab').allTextContents(),['本人提交记录','资料申报','批量导入','本人对接记录']);
+ await tabs.getByRole('tab',{name:'本人提交记录',exact:true}).click();
+ await expect(workspace.getByRole('table',{name:'本人提交记录',exact:true})).toBeVisible({timeout:20000});await expect(workspace.getByRole('button',{name:'提交资料',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('tabpanel')).toHaveCount(1);
+ await page.screenshot({path:'output/submission-workspace-records-20261125.png',fullPage:false});
+ evidence.checks.push('药品目录的新增药品弹窗默认进入申报，另可切换本人记录、批量导入和对接记录');
+ await tabs.getByRole('tab',{name:'资料申报',exact:true}).click();
+ await page.getByLabel('通用名 *',{exact:true}).fill('TEST-UI-NOT-SUBMITTED');await page.getByLabel('采购价 *',{exact:true}).fill('10');
+ await workspace.locator('summary').getByText('安排定时提交',{exact:true}).click();
+ await expect(workspace.getByText(/使用“资料申报”页签当前填写的资料：TEST-UI-NOT-SUBMITTED/)).toBeVisible();
+ await page.screenshot({path:'output/submission-workspace-sync-20261125.png',fullPage:false});
+ await tabs.getByRole('tab',{name:'本人提交记录',exact:true}).click();
+ await tabs.getByRole('tab',{name:'资料申报',exact:true}).click();await expect(page.getByLabel('通用名 *',{exact:true})).toHaveValue('TEST-UI-NOT-SUBMITTED');await expect(page.getByLabel('采购价 *',{exact:true})).toHaveValue('10');
+ evidence.checks.push('资料在页签切换后保留，定时同步显示当前草稿；没有发送药品申请');
+ await tabs.getByRole('tab',{name:'批量导入',exact:true}).click();await expect(page.getByRole('table',{name:'批次行'})).toBeVisible();
+ await page.screenshot({path:'output/submission-workspace-batch-20261125.png',fullPage:false});
+ await tabs.getByRole('tab',{name:'本人对接记录',exact:true}).click();await expect(page.getByRole('table',{name:'本人对接记录',exact:true})).toBeVisible({timeout:20000});
+ await page.screenshot({path:'output/submission-workspace-operations-20261125.png',fullPage:false});
+ evidence.checks.push('批次与本人对接记录以表格显示');
+ await tabs.getByRole('tab',{name:'本人提交记录',exact:true}).click();
+ const table=page.getByRole('table',{name:'本人提交记录',exact:true});await expect(table).toBeVisible();
+ await table.getByRole('button',{name:'查看资料与历史',exact:true}).first().click();const dialog=page.getByRole('dialog',{name:'资料与变更历史',exact:true});await expect(dialog.getByText(/当前查看提交号：/)).toBeVisible({timeout:15000});await dialog.getByRole('button',{name:'关闭资料查看',exact:true}).click();await expect(dialog).toHaveCount(0);await expect(table).toBeVisible();
+ evidence.checks.push('回到记录页可打开真实资料与历史弹窗，关闭返回当前记录');
+ await page.setViewportSize({width:390,height:844});await tabs.getByRole('tab',{name:'本人对接记录',exact:true}).click();await expect(page.getByRole('table',{name:'本人对接记录',exact:true})).toBeVisible();
+ evidence.checks.push('窄屏可横向切换顶部页签并查看表格');
+ assert.equal(evidence.pageErrors.length,0);assert.equal(evidence.drugWrites.length,0);evidence.success=true;
+}catch(error){evidence.success=false;evidence.error=error.message;process.exitCode=1;if(page&&!page.isClosed()){await page.screenshot({path:'output/submission-workspace-failure-20261125.png',fullPage:true});}}
+finally{if(browser)await browser.close();fs.writeFileSync('output/submission-workspace-browser-20261125.json',JSON.stringify(evidence,null,2));console.log(JSON.stringify(evidence,null,2));}

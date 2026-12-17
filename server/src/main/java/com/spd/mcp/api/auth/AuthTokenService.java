@@ -69,6 +69,25 @@ public class AuthTokenService {
     }
   }
 
+  public String bindAccount(String token, UserAccount account) {
+    String binding = token + ":" + account.passwordHash();
+    // Accounts at version zero can keep their existing sessions across the upgrade.
+    if (account.authVersion() != 0) binding += ":" + account.authVersion();
+    return token + "." + sign(binding);
+  }
+
+  public AuthenticatedUser verifyAccount(String credential, AuthRepository accounts) {
+    int separator = credential.lastIndexOf('.');
+    if (separator < 0) throw invalidToken();
+    String token = credential.substring(0, separator);
+    AuthenticatedUser user = verify(token);
+    UserAccount account = accounts.findActiveUser(user.tenantId(), user.username()).orElseThrow(this::invalidToken);
+    if (!bindAccount(token, account).equals(credential)) throw invalidToken();
+    var currentPermissions = new java.util.HashSet<>(accounts.findPermissions(user.tenantId(), account.id()));
+    currentPermissions.retainAll(user.permissions());
+    return new AuthenticatedUser(user.tenantId(), account.username(), account.role(), java.util.Set.copyOf(currentPermissions));
+  }
+
   public long refreshTtlSeconds() {
     return refreshTtlSeconds;
   }

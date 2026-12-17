@@ -1,0 +1,20 @@
+CREATE TABLE spd_drug_operation (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  tenant_id BIGINT NOT NULL,
+  instance_id VARCHAR(36) NOT NULL,
+  user_id BIGINT NOT NULL,
+  supplier_id BIGINT NOT NULL,
+  client_id VARCHAR(100) NOT NULL,
+  api_base_url VARCHAR(500) NOT NULL,
+  kind VARCHAR(24) NOT NULL,
+  request_key VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  target VARCHAR(80) NOT NULL,
+  drug_id BIGINT,
+  attempt_id CHAR(36) NOT NULL,
+  accepted BOOLEAN NOT NULL DEFAULT FALSE,
+  error_code VARCHAR(80),
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uk_drug_operation_key (tenant_id, instance_id, user_id, kind, request_key),
+  KEY idx_drug_operation_owner (tenant_id, instance_id, user_id, created_at, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

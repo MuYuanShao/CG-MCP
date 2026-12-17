@@ -1,7 +1,10 @@
 server:
-  port: ${SERVER_PORT:8080}
+  port: ${SERVER_PORT:18080}
 
 spring:
+  config:
+    # Support the outer IDEA project, repository root, and server working directories.
+    import: "optional:file:./CG-MCP/.env[.properties],optional:file:../.env[.properties],optional:file:./.env[.properties]"
   application:
     name: spd-mcp-api
   datasource:
@@ -18,7 +21,8 @@ spring:
   servlet:
     multipart:
       max-file-size: 10MB
-      max-request-size: 10MB
+      # Reserve space for multipart headers and fields around a 10 MiB file.
+      max-request-size: 12MB
 
 management:
   endpoints:

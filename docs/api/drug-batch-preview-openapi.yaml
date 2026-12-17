@@ -1,0 +1,33 @@
+openapi: 3.0.3
+info: {title: 供应商药品资料批量预检, version: '1.0'}
+paths:
+  /api/spd-instances/{instanceId}/drug-submissions/batch-preview:
+    post:
+      summary: 预检 Excel 中的供应商药品资料
+      description: 需要药品读取和资料提交权限以及双端有效绑定。支持单工作表 XLSX，最大128KiB和100行。预检检查字段格式和当前启用字典，通过的行可带入单条申请。
+      parameters:
+        - {name: instanceId, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+      responses:
+        '200': {description: 'data.rows 包含 rowNumber、errors 和 draft。无效行的 draft 为空。'}
+        '400': {description: 无效的工作簿或表头}
+        '403': {description: 缺少双端授权}
+        '413': {description: 超出文件或解压限制}
+        '503': {description: SPD 预检服务不可用}
+  /api/v1/integration/mcp/drug-submissions/batch-preview:
+    post:
+      summary: SPD-Z 预检门面
+      description: 使用既有 V2 写签名，签名正文是包含工作簿 Base64 的 JSON 字符串。预检只读取启用字典并消耗签名 nonce。
+      responses:
+        '200': {description: 行号、字段检查错误及有效草稿}
+        '400': {description: 无效的工作簿或表头}
+        '403': {description: 写签名或绑定无效}
+        '413': {description: 超出文件或解压限制}

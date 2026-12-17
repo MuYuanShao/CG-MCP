@@ -1,0 +1,39 @@
+import { useState } from 'react';
+import { useQuery,useMutation,useQueryClient } from '@tanstack/react-query';
+import { Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription } from '../ui/dialog';
+import { Table,TableHeader,TableHead,TableRow,TableBody,TableCell } from '../ui/table';
+import { Button } from '../ui/button';
+import { Input } from '../ui/input';
+import { useFeedback } from '../AppFeedback';
+import { createRequestId } from '../../lib/requestId';
+import { identityOptions,identityChanges,submitIdentityChange,identityChangeAction,identityPhaseLabels as labels,type IdentityProposal } from '../../services/supplierIdentityChanges';
+
+type Attempt={key:string;body:IdentityProposal};
+export default function SupplierIdentityChangeDialog({supplier,ownerKey,onClose}:{supplier:{id:number;name:string};ownerKey:string;onClose:()=>void}){
+ const {notify,confirm}=useFeedback(),client=useQueryClient();
+ const storage=`supplier-identity:${JSON.stringify([ownerKey,supplier.id])}`;
+ const [saved]=useState(()=>{try{const raw=sessionStorage.getItem(storage);if(!raw)return {attempt:null,error:''};const a:Attempt=JSON.parse(raw);if(!/^[A-Za-z0-9_-]{16,100}$/.test(a.key)||typeof a.body?.name!=='string'||typeof a.body.legalPerson!=='string'||typeof a.body.reason!=='string'||!Number.isSafeInteger(a.body.expectedRevision))throw new Error();return {attempt:a,error:''};}catch{return {attempt:null,error:'原申请暂存无法读取，请先核查企业申请记录，避免重复提交。'};}});
+ const [attempt,setAttempt]=useState<Attempt|null>(saved.attempt),[error,setError]=useState(saved.error),[name,setName]=useState(saved.attempt?.body.name??''),[legal,setLegal]=useState(saved.attempt?.body.legalPerson??''),[reason,setReason]=useState(saved.attempt?.body.reason??''),[ready,setReady]=useState(!!saved.attempt);
+ const options=useQuery({queryKey:['identity-options',ownerKey,supplier.id],queryFn:()=>identityOptions(supplier.id)});
+ const records=useQuery({queryKey:['identity-changes',ownerKey,supplier.id],queryFn:()=>identityChanges(supplier.id),refetchInterval:10000});
+ const refresh=()=>{void client.invalidateQueries({queryKey:['identity-changes',ownerKey,supplier.id]});void client.invalidateQueries({queryKey:['identity-options',ownerKey,supplier.id]});void client.invalidateQueries({queryKey:['suppliers']});};
+ const submit=useMutation({mutationFn:(value:Attempt)=>submitIdentityChange(supplier.id,value.key,value.body),onSuccess:()=>{notify.success('企业身份申请已保存，等待有效合作医院分别审批');refresh();},onError:e=>{notify.error(e.message);refresh();}});
+ const action=useMutation({mutationFn:({id,action,reason}:{id:string;action:'refresh'|'retry'|'cancel';reason?:string})=>identityChangeAction(supplier.id,id,action,reason),onSuccess:()=>{notify.success('申请处理进度已更新');refresh();},onError:e=>notify.error(e.message)});
+ const found=records.isSuccess?records.data.find(r=>r.request_key===attempt?.key):undefined;
+ const hasChanges=options.isSuccess&&(name.trim()!==options.data.name.trim()||legal.trim()!==(options.data.identity.legalPerson??'').trim());
+ const active=records.isSuccess&&records.data.some(r=>['DISCOVERING','VOTING','APPLYING','REJECTING'].includes(r.phase));
+ const clear=()=>{try{sessionStorage.removeItem(storage);setAttempt(null);setReady(false);setReason('');setError('');submit.reset();}catch{setError('无法清理原申请暂存，请检查会话存储');}};
+ function send(){if(!options.data?.canApply||!ready||error||(!attempt&&(!hasChanges||!options.data.hospitals.length)))return;try{const value=attempt??{key:createRequestId(),body:{name:name.trim(),legalPerson:legal.trim(),reason:reason.trim(),expectedRevision:options.data.identity.revision}};sessionStorage.setItem(storage,JSON.stringify(value));setAttempt(value);submit.mutate(value);}catch{setError('无法保存申请号，申请未发送。请检查浏览器会话存储。');}}
+ return <Dialog open onOpenChange={v=>{if(!v)onClose();}}><DialogContent className="sm:max-w-5xl max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>{supplier.name} · 企业身份变更</DialogTitle><DialogDescription>企业名称和法定代表人须全部有效合作医院分别审批通过后更新。统一社会信用代码变化请由管理员新建企业，原账号、授权及历史业务不自动迁移。</DialogDescription></DialogHeader>
+ {options.isPending&&<p>正在读取企业资料…</p>}{options.isError&&<p role="alert">{options.error.message}<Button onClick={()=>void options.refetch()}>重试</Button></p>}
+ {options.isSuccess&&<><p>当前名称：{options.data.name}；法定代表人：{options.data.identity.legalPerson||'未填写'}；信用代码：{options.data.identity.creditCode||'未填写'}。</p><p className="text-sm text-muted-foreground">合作医院：{options.data.hospitals.map(h=>h.hospitalName).join('、')||'暂无'}。提交后逐院核实有效状态并保存审批范围。</p>
+ {!options.data.canApply?<p>管理员可核查记录；变更申请由具备申报权限的本企业账号提交。</p>:<>
+ {!options.data.hospitals.length&&<p>建立医院合作关系后可发起逐院身份变更。</p>}
+ {!ready&&<Button disabled={active||!records.isSuccess||!options.data.hospitals.length} onClick={()=>{setName(options.data.name);setLegal(options.data.identity.legalPerson??'');setReady(true);}}>填写变更申请</Button>}
+ {ready&&<div className="border rounded p-3 space-y-3"><fieldset disabled={!!attempt||submit.isPending} className="grid grid-cols-2 gap-3"><label>变更后企业名称<Input aria-label="变更后企业名称" value={name} maxLength={128} onChange={e=>setName(e.target.value)}/></label><label>变更后法定代表人<Input aria-label="变更后法定代表人" value={legal} maxLength={64} onChange={e=>setLegal(e.target.value)}/></label><label className="col-span-2">申请说明<textarea aria-label="身份变更申请说明" className="block border rounded p-2 w-full" value={reason} maxLength={500} onChange={e=>setReason(e.target.value)}/></label></fieldset><p>申请号：{attempt?.key??'提交时生成并保存'}</p><Button disabled={submit.isPending||!!found||(!attempt&&(active||!hasChanges||!options.data.hospitals.length))||!name.trim()||reason.trim().length<10||!!error} onClick={send}>{attempt?'核实原号提交结果':'提交全部合作医院审批'}</Button>{found&&<Button variant="outline" disabled={['DISCOVERING','VOTING','APPLYING','REJECTING'].includes(found.phase)} onClick={clear}>结束本地暂存</Button>}</div>}
+ </>}</>}
+ {error&&<div><p role="alert">{error}</p><Button variant="outline" onClick={async()=>{if(await confirm({title:'核实后清理申请暂存',description:'请先核查下方企业申请记录。清理暂存不会撤销已经保存的申请，也不会改变审批状态。',confirmText:'已核实，清理暂存'}))clear();}}>核实后清理暂存</Button></div>}
+ <Button variant="outline" onClick={refresh}>刷新记录</Button>{records.isPending&&<p>正在加载申请记录…</p>}{records.isError&&<p role="alert">{records.error.message}</p>}
+ {records.isSuccess&&<><div className="overflow-x-auto"><Table><TableHeader><TableRow>{['申请号','原身份 → 新身份','状态','操作'].map(t=><TableHead key={t}>{t}</TableHead>)}</TableRow></TableHeader><TableBody>{records.data.map(r=><TableRow key={r.id}><TableCell className="break-all">{r.request_key}</TableCell><TableCell>{r.before.name} → {r.after.name}<br/>{r.before.legalPerson||'未填'} → {r.after.legalPerson||'未填'}<p>{r.reason}</p></TableCell><TableCell>{labels[r.status]??r.status}{r.last_error&&<p role="alert">{r.last_error}</p>}</TableCell><TableCell><Button variant="outline" disabled={action.isPending} onClick={()=>action.mutate({id:r.id,action:'refresh'})}>核实进度</Button>{options.data?.canApply&&r.status==='BLOCKED'&&<Button variant="outline" disabled={action.isPending} onClick={async()=>{if(await confirm({title:'按原申请重试',description:'请先核实错误原因并恢复原绑定。重试使用原申请号及正文，审批结果不会重置。',confirmText:'恢复原申请'}))action.mutate({id:r.id,action:'retry'});}}>核实后重试</Button>}{options.data?.canApply&&['DISCOVERING','VOTING','REJECTING'].includes(r.phase)&&<Button variant="outline" disabled={action.isPending} onClick={async()=>{if(await confirm({title:'撤回企业身份变更',description:'将通知各医院结束未生效的原申请。已进入跨院生效阶段的申请不能撤回。',confirmText:'撤回申请'}))action.mutate({id:r.id,action:'cancel',reason:'申请人核实后主动撤回本次企业身份变更申请'});}}>撤回</Button>}<details><summary>逐院审批与历史</summary>{r.hospitals.map(h=><p key={h.hospital_id}>{h.hospital_name}：{labels[h.state]??h.state} {h.receipt?.reason||h.last_error}</p>)}{r.events.map((e,i)=><p key={i}>{e.created_at} · {e.actor} · {e.detail}</p>)}</details></TableCell></TableRow>)}</TableBody></Table></div>{!records.data.length&&<p>暂无企业身份变更申请。</p>}</>}
+ </DialogContent></Dialog>;
+}

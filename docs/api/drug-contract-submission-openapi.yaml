@@ -1,0 +1,127 @@
+openapi: 3.0.3
+info: {title: 供应商药品申报附带合同, version: '1.0'}
+paths:
+  /api/spd-instances/{instanceId}/drug-submissions/with-contract:
+    post:
+      summary: 新建药品申报并在同一次请求内附带合同附件
+      description: >-
+        需要 drugs:read、drugs:submit，并额外逐次核验 drugs:contracts:upload；合同权限不隐含于申报权限，撤权后旧凭据立即失效。
+        合同与资料一次送达 SPD，避免"合同已存、申报未建"的中间态。MCP 以 multipart 原样转发文件字节，
+        不再做 Base64 封装，也不另存业务文件，仅记录核实原请求所需的技术元数据。超时 120 秒。
+      parameters:
+        - {name: instanceId, in: path, required: true, schema: {type: string}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, pattern: '^[A-Za-z0-9_-]{16,100}$'}}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [draft, file, expiryDate]
+              properties:
+                draft: {type: string, description: JSON 对象字符串，≤256 KiB；拒绝重复字段与尾随内容}
+                file: {type: string, format: binary, description: PDF/PNG/JPEG，≤10 MiB；文件头须与声明类型一致}
+                expiryDate: {type: string, format: date, description: 合同有效期，不得早于当天}
+                returnDeadline: {type: string, format: date, description: 普通退换货截止日期，可空}
+                nearExpiryReturnMonths: {type: integer, minimum: 1, maximum: 120, description: 近效期最迟申请月数}
+      responses:
+        '200': {description: 标准data响应。data.accepted 必须为 true 且 data.submissionKey 等于 Idempotency-Key，否则按未确定处理。}
+        '400': {description: SUBMISSION_INVALID、CONTRACT_FILE_INVALID（类型、文件名或文件头不符）、CONTRACT_EXPIRY_INVALID、CONTRACT_RETURN_DEADLINE_INVALID、CONTRACT_RETURN_MONTHS_INVALID、SUBMISSION_KEY_INVALID}
+        '401': {description: MCP未登录}
+        '403': {description: PERMISSION_DENIED（缺 drugs:submit 或 drugs:contracts:upload）、DRUG_ACCESS_DENIED、CONTRACT_ACCESS_DENIED}
+        '409': {description: DRUG_OPERATION_SCOPE_CHANGED，同一请求号对应的医院绑定或转发目标已变化}
+        '413': {description: 合同超过 10 MiB、Base64 后正文超过 15 MiB，或容器 multipart 上限（max-file-size 10 MB、max-request-size 12 MB）}
+        '503': {description: SUBMISSION_RESULT_UNCERTAIN，结果待核实，必须按原提交号查询而不得重复新建；另有 SUBMISSION_REMOTE_UNAVAILABLE、DRUG_SECRET_MISSING}
+  /api/spd-instances/{instanceId}/drug-submissions/{id}/resubmissions/with-contract:
+    post:
+      summary: 已驳回资料重新申请并附带合同附件
+      description: >-
+        参数与 with-contract 相同，另有路径 id（[A-Za-z0-9-]{1,36}）。draft 为 {"draft":{...},"expectedRevision":n} 形式，
+        按原记录版本号乐观校验；原记录不被覆盖。合同仍按本入口同一套门禁校验。
+      parameters:
+        - {name: instanceId, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: string, pattern: '^[A-Za-z0-9-]{1,36}$'}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, pattern: '^[A-Za-z0-9_-]{16,100}$'}}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [draft, file, expiryDate]
+              properties:
+                draft: {type: string, description: 'JSON对象字符串，形如 {"draft":{...},"expectedRevision":2}，≤256 KiB'}
+                file: {type: string, format: binary, description: PDF/PNG/JPEG，≤10 MiB}
+                expiryDate: {type: string, format: date}
+                returnDeadline: {type: string, format: date}
+                nearExpiryReturnMonths: {type: integer, minimum: 1, maximum: 120}
+      responses:
+        '200': {description: 新版本回执；data.submissionKey 等于 Idempotency-Key。}
+        '400': {description: 合同校验失败，或 SUBMISSION_ID_INVALID、SUBMISSION_INVALID}
+        '403': {description: 权限或绑定不可用}
+        '404': {description: 原申请不存在或本人无权访问}
+        '409': {description: 版本冲突（SPD_SUBMISSION_409）或 DRUG_OPERATION_SCOPE_CHANGED}
+        '413': {description: 文件或正文超过上限}
+        '503': {description: SUBMISSION_RESULT_UNCERTAIN，保留原提交号核实}
+  /api/spd-instances/{instanceId}/drug-submissions/by-key/{key}:
+    get:
+      summary: 按原提交号核实结果
+      description: >-
+        仅查询，不重发。404 只在 SPD 明确表示"未查到本人提交"时透传：优先认 SPD 的错误码
+        （CONTRACT_UPLOAD_NOT_FOUND、UPLOAD_RESULT_NOT_FOUND），其次是既有文案；SPD 返回其他 404（路由或药品不存在）
+        时转为 503，调用方不得据此判定提交失败。
+      parameters:
+        - {name: instanceId, in: path, required: true, schema: {type: string}}
+        - {name: key, in: path, required: true, schema: {type: string, pattern: '^[A-Za-z0-9_-]{16,100}$'}}
+      responses:
+        '200': {description: 回执，含 accepted、submissionKey、businessStatus、formalDrugId 等}
+        '404': {description: 尚未查到该提交号，不得视为失败；可沿用原请求号重试}
+        '503': {description: 无法确认（上游不可用或无法识别的 404），请稍后重新核实}
+  /api/v1/integration/mcp/drug-submissions/with-contract:
+    post:
+      summary: SPD-Z 接收申报并附带合同（multipart，V3 签名）
+      description: >-
+        使用合同 V3 写签名（MCP-WRITE-V3）：签名正文依次为方法、含查询串的原始路径、客户端、租户、用户、供应商、
+        幂等键、资料 SHA-256、文件 SHA-256、Base64 文件名、内容类型、时间戳、nonce。正文是 multipart，
+        含 draft 与 file 两个部分，文件按原始字节传输，不再 Base64 内嵌。合同条款放在查询串并整体纳入签名。
+        同路径的 application/json 版本保留给旧版 MCP，两端可分批升级。
+      parameters:
+        - {name: x-mcp-write-version, in: header, required: true, schema: {type: string, enum: ['3']}}
+        - {name: x-mcp-idempotency-key, in: header, required: true, schema: {type: string, pattern: '^[A-Za-z0-9_-]{16,100}$'}}
+        - {name: x-mcp-file-name, in: header, required: true, schema: {type: string, description: 文件名 UTF-8 字节的标准 Base64}}
+        - {name: x-mcp-file-type, in: header, required: true, schema: {type: string, enum: [application/pdf, image/png, image/jpeg]}}
+        - {name: expiryDate, in: query, required: true, schema: {type: string, format: date}}
+        - {name: returnDeadline, in: query, required: false, schema: {type: string, format: date}}
+        - {name: nearExpiryReturnMonths, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 120}}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [draft, file]
+              properties:
+                draft: {type: string, format: binary, description: 资料 JSON 原始字节；重新申请时为 {draft, expectedRevision}}
+                file: {type: string, format: binary, description: 合同原始字节，≤10 MiB}
+      responses:
+        '200': {description: '{success:true,data:{accepted:true,submissionKey:<幂等键>,...}}；accepted 为 false 时 MCP 按结果待核实处理。'}
+        '400': {description: 合同或资料校验失败，返回 code 与 message}
+        '401': {description: 签名、时间戳、nonce 或绑定无效}
+        '404': {description: 路由或药品不存在；仅在明确"未查到本人提交"时允许 MCP 视为可重试}
+        '409': {description: 同一幂等键对应不同正文或版本冲突}
+        '413': {description: 合同超过 10 MiB}
+        '5xx': {description: SPD 侧故障；MCP 一律转为 SUBMISSION_RESULT_UNCERTAIN，不判定失败}
+  /api/v1/integration/mcp/drug-submissions/{id}/resubmissions/with-contract:
+    post:
+      summary: SPD-Z 接收驳回重提并附带合同（multipart，V3 签名）
+      description: 与新建路径同一套 V3 签名与 multipart 正文；draft 部分携带 expectedRevision，按乐观锁校验原记录版本。
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: x-mcp-write-version, in: header, required: true, schema: {type: string, enum: ['3']}}
+        - {name: x-mcp-idempotency-key, in: header, required: true, schema: {type: string}}
+      responses:
+        '200': {description: 新版本回执，submissionKey 等于幂等键}
+        '400': {description: 合同或重提资料校验失败}
+        '409': {description: 版本冲突或幂等键内容不一致}
+        '413': {description: 合同超过 10 MiB}
+        '503': {description: 结果待核实，保留原提交号}

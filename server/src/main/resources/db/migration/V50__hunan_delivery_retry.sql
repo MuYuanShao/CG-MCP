@@ -1,0 +1,3 @@
+ALTER TABLE hunan_change_delivery
+    ADD COLUMN failure_count INT NOT NULL DEFAULT 0,
+    ADD COLUMN paused BOOLEAN NOT NULL DEFAULT FALSE;

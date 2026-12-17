@@ -1,13 +1,41 @@
 /// <reference types="vitest/config" />
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { readFileSync, readdirSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 
-export default defineConfig({
+function pdfPreviewAssets(): Plugin {
+  const require = createRequire(import.meta.url)
+  const packageRoot = path.dirname(require.resolve('pdfjs-dist/package.json'))
+  return {
+    name: 'pdf-preview-assets',
+    apply: 'build',
+    generateBundle() {
+      for (const folder of ['cmaps', 'standard_fonts', 'iccs', 'wasm']) {
+        for (const entry of readdirSync(path.join(packageRoot, folder), { withFileTypes: true })) {
+          if (!entry.isFile()) continue
+          this.emitFile({
+            type: 'asset',
+            fileName: `pdf-preview-assets/${folder}/${entry.name}`,
+            source: readFileSync(path.join(packageRoot, folder, entry.name)),
+          })
+        }
+      }
+    },
+  }
+}
+
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '')
+  const apiTarget = process.env.VITE_DEV_API_PROXY_TARGET || env.VITE_DEV_API_PROXY_TARGET || 'http://localhost:18080'
+  const localApi = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(apiTarget).hostname)
+  return {
   plugins: [
     react(),
     tailwindcss(),
+    pdfPreviewAssets(),
   ],
   resolve: {
     alias: {
@@ -24,19 +52,20 @@ export default defineConfig({
   assetsInclude: ['**/*.svg', '**/*.csv'],
   server: {
     host: '0.0.0.0',
-    port: 5173,
+    port: 17173,
     strictPort: true,
     hmr: {
       host: '127.0.0.1',
-      port: 5173,
+      port: 17173,
       protocol: 'ws',
     },
     proxy: {
       '/api': {
-        target: process.env.VITE_DEV_API_PROXY_TARGET || 'http://localhost:8080',
-        changeOrigin: true,
+        target: apiTarget,
+        // Keep the browser-facing Host for same-origin requests to the local backend.
+        changeOrigin: !localApi,
         headers: {
-          'x-api-key': process.env.VITE_API_KEY || '',
+          'x-api-key': process.env.APP_API_KEY || env.APP_API_KEY || process.env.VITE_API_KEY || env.VITE_API_KEY || '',
         },
       },
     },
@@ -86,4 +115,5 @@ export default defineConfig({
       },
     },
   },
+  }
 })

@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import SupplyTraceLookup from './drugremote/SupplyTraceLookup';
+import { useEffect, useId, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -9,28 +11,30 @@ import {
   ClipboardList,
   TrendingUp,
   AlertTriangle,
-  Clock,
-  CheckCircle2,
   Menu,
   Bell,
   Search,
+  ChevronDown,
   ChevronRight,
   Users,
   Shield,
   RotateCcw,
   Truck,
   FileText,
-  UserCheck,
-  X,
 } from 'lucide-react';
 import ProductManagement from './ProductManagement';
+import UnifiedDrugCatalog from './UnifiedDrugCatalog';
+import DrugSyncSettingsPage from './drugremote/HunanSyncSettings';
+import OperationLogManagement from './OperationLogManagement';
+import DrugAccessSettings from './drugremote/DrugAccessSettings';
 import IntegrationManagement from './IntegrationManagement';
 import LicenseManagement from './LicenseManagement';
 import PurchaseManagement from './PurchaseManagement';
-import AcceptanceManagement from './AcceptanceManagement';
+import ProcurementWorkspace, { type ProcurementSection } from './ProcurementWorkspace';
+import SupplierFulfillmentWorkspace from './SupplierFulfillmentWorkspace';
 import InventoryManagement from './InventoryManagement';
 import SettlementManagement from './SettlementManagement';
-import InvoiceManagement from './InvoiceManagement';
+import DrugFinance from './DrugFinance';
 import UserManagement from './UserManagement';
 import RoleManagement from './RoleManagement';
 import SupplierManagement from './SupplierManagement';
@@ -41,7 +45,8 @@ import HospitalManagement from './HospitalManagement';
 import AiSearchDialog from './AiSearchDialog';
 import { Button } from './ui/button';
 import { useIsMobile } from './ui/use-mobile';
-import { logout, refreshAuth, type StoredUser } from '../services/auth';
+import { logout, type StoredUser } from '../services/auth';
+import { listLicenseSubmissions } from '../services/licenses';
 
 interface AppLayoutProps {
   authUser: StoredUser;
@@ -53,11 +58,15 @@ const navItems = [
   { id: 'hospitals', label: '医院管理', icon: Building2 },
   { id: 'suppliers', label: '供应商管理', icon: Truck },
   { id: 'products', label: '商品目录', icon: ClipboardList },
-  { id: 'orders', label: '采购流程', icon: ShoppingCart },
+  { id: 'drugs', label: '药品目录', icon: ClipboardList },
+  { id: 'drug-settings', label: '药品接入管理', icon: Shield },
+  { id: 'drug-sync', label: '药品同步管理', icon: RotateCcw },
+  { id: 'operation-logs', label: '日志记录', icon: FileText },
+  { id: 'orders', label: '采购管理', icon: ShoppingCart },
   { id: 'integration', label: '采购对接', icon: RotateCcw },
   { id: 'licenses', label: '证照管理', icon: FileCheck },
   { id: 'categories', label: '分类管理', icon: Tag },
-  { id: 'acceptance', label: '验收管理', icon: UserCheck },
+  { id: 'supply-trace', label: '追溯码查验', icon: Search },
   { id: 'refunds', label: '退货管理', icon: RotateCcw },
   { id: 'inventory', label: '库存管理', icon: Package },
   { id: 'settlement', label: '结算管理', icon: TrendingUp },
@@ -69,28 +78,36 @@ const navItems = [
 
 const navDescriptions: Record<string, string> = {
   dashboard: '今日概览与待办事项',
-  hospitals: '医院信息管理与供应商授权',
-  suppliers: '供应商信息管理与医院授权',
+  hospitals: '医院医保身份与合作供应商管理',
+  suppliers: '企业身份、多医院合作申请与院方审批',
   products: '商品目录维护与价格管理',
-  orders: '采购计划转采购订单，订单状态统一跟踪履约进度',
+  drugs: '湖南招采与医院维护药品统一目录',
+  'drug-settings': '医院接入与供应商身份配置',
+  'drug-sync': '招采目录同步、定时申报任务与审批结果回查',
+  'operation-logs': '查看本租户的前端操作记录',
   integration: 'SPD-PR 商品下发、采购数据上传与订购报表',
   licenses: '证照效期管理与合规审核',
   categories: '商品分类管理与配置',
-  acceptance: '到货验收与质量检验',
-  refunds: '退货申请、审核、出库与库存回退',
-  inventory: '库存批次管理与效期预警',
+  refunds: '查询院方药品退货进度与出库明细',
+  inventory: '查询本供应商供入医院的药品库存及批次',
   settlement: '结算单生成与对账确认',
   invoice: '发票登记与签收审核',
-  users: '用户信息管理与角色分配',
+  users: '用户信息与所属供应商管理',
   roles: '角色权限管理与菜单分配',
   settings: 'SPD-PR服务器IP地址、端口及对接实例配置',
 };
 
 const navGroups = [
   { title: '总览', items: navItems.filter((item) => ['dashboard'].includes(item.id)) },
-  { title: '主数据', items: navItems.filter((item) => ['hospitals', 'suppliers', 'products', 'licenses', 'categories'].includes(item.id)) },
-  { title: '业务流转', items: navItems.filter((item) => ['orders', 'integration', 'acceptance', 'refunds', 'inventory', 'settlement', 'invoice'].includes(item.id)) },
-  { title: '系统', items: navItems.filter((item) => ['users', 'roles', 'settings'].includes(item.id)) },
+  { title: '主数据', items: navItems.filter((item) => ['hospitals', 'suppliers', 'products', 'drugs', 'licenses', 'categories'].includes(item.id)) },
+  { title: '业务流转', items: navItems.filter((item) => ['orders', 'integration', 'supply-trace', 'refunds', 'inventory', 'settlement', 'invoice'].includes(item.id)) },
+  { title: '系统', items: navItems.filter((item) => ['drug-settings', 'drug-sync', 'operation-logs', 'users', 'roles', 'settings'].includes(item.id)) },
+];
+
+const procurementItems: ReadonlyArray<{ id: ProcurementSection; label: string }> = [
+  { id: 'plans', label: '采购计划' },
+  { id: 'orders', label: '供货单' },
+  { id: 'acceptance', label: '验收结果' },
 ];
 
 export default function AppLayout({ authUser, onLogout }: AppLayoutProps) {
@@ -98,41 +115,85 @@ export default function AppLayout({ authUser, onLogout }: AppLayoutProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [activeNav, setActiveNav] = useState('dashboard');
+  const [purchaseSection, setPurchaseSection] = useState<ProcurementSection>('plans');
+  const [purchaseExpanded, setPurchaseExpanded] = useState(true);
+  const procurementMenuId = useId();
   const [showAiSearchDialog, setShowAiSearchDialog] = useState(false);
 
   useEffect(() => {
     if (!isMobile) setMobileNavOpen(false);
   }, [isMobile]);
 
-  useEffect(() => {
-    refreshAuth().catch(() => onLogout());
-  }, []);
+  const canReadDrugs = authUser.permissions.includes('drugs:read');
+  const canUseGoodsProcurement = authUser.permissions.some(value =>
+    value.startsWith('purchasePlans:') || value.startsWith('purchaseOrders:'));
+  const canManageLicenses = canReadDrugs && authUser.permissions.includes('drugs:submit');
+  const licenseSubmissions = useQuery({
+    queryKey: ['license-submissions', authUser.username],
+    queryFn: ({ signal }) => listLicenseSubmissions(signal),
+    enabled: canManageLicenses && activeNav !== 'licenses',
+    retry: false,
+    refetchInterval: 15_000,
+  });
+  const pendingLicenseRollbacks = canManageLicenses
+    ? licenseSubmissions.data?.filter(job => job.state === 'REJECTED').length ?? 0 : 0;
 
   const activeNavItem = navItems.find((item) => item.id === activeNav) ?? navItems[0];
+  const currentSection = purchaseSection === 'acceptance' && !canReadDrugs ? 'plans' : purchaseSection;
+  const procurementActive = activeNav === 'orders';
+  const expandedSidebar = !sidebarCollapsed || isMobile;
   const normalizedRole = authUser.role.toUpperCase();
-  const isAdministrator = authUser.username.toLowerCase() === 'admin'
-    || ['ADMIN', 'ROLE_ADMIN', 'SPD_ADMIN', 'SYSTEM_ADMIN'].includes(normalizedRole);
+  const hasAdministratorRole = ['ADMIN', 'ROLE_ADMIN', 'SPD_ADMIN', 'SYSTEM_ADMIN'].includes(normalizedRole);
+  const isAdministrator = authUser.username.toLowerCase() === 'admin' || hasAdministratorRole;
+  const canReviewLegacyLicenses = hasAdministratorRole && authUser.permissions.includes('licenses:view');
 
   const renderPage = () => {
     switch (activeNav) {
       case 'dashboard': return <Dashboard />;
-      case 'hospitals': return <HospitalManagement />;
-      case 'suppliers': return <SupplierManagement />;
+      case 'hospitals': return <HospitalManagement permissions={authUser.permissions} ownerKey={authUser.username} />;
+      case 'suppliers': return <SupplierManagement permissions={authUser.permissions} ownerKey={authUser.username} />;
       case 'products': return <ProductManagement canDispatch={authUser.permissions.includes('integration:manage')} />;
+      case 'drugs': return <UnifiedDrugCatalog key={authUser.username} permissions={authUser.permissions} ownerKey={authUser.username} />;
+      case 'drug-sync': return authUser.permissions.includes('drugs:read') && <DrugSyncSettingsPage key={authUser.username} ownerKey={authUser.username} canManage={authUser.permissions.includes('integration:manage')} canSubmit={authUser.permissions.includes('drugs:submit')} />;
+      case 'operation-logs': return authUser.permissions.includes('integration:manage') && <OperationLogManagement key={authUser.username} ownerKey={authUser.username} />;
+      case 'drug-settings': return authUser.permissions.includes('integration:manage') ? <section className="space-y-5 p-6"><h1 className="text-2xl font-semibold">药品接入管理</h1><DrugAccessSettings /></section> : <p>无药品接入管理权限。</p>;
       case 'integration': return <IntegrationManagement permissions={authUser.permissions} />;
       case 'settings': return <IntegrationManagement permissions={authUser.permissions} settingsOnly />;
-      case 'orders': return <PurchaseManagement isAdministrator={isAdministrator} />;
-      case 'licenses': return <LicenseManagement />;
+      case 'orders': return <ProcurementWorkspace key={authUser.username} permissions={authUser.permissions}
+        ownerKey={authUser.username} section={currentSection} onSectionChange={setPurchaseSection}
+        legacy={<PurchaseManagement isAdministrator={isAdministrator} tab={currentSection === 'orders' ? 'order' : 'plan'}
+          onTabChange={tab => setPurchaseSection(tab === 'order' ? 'orders' : 'plans')} />} />;
+      case 'licenses': return <LicenseManagement key={authUser.username} ownerKey={authUser.username}
+        canSync={canReadDrugs} canManage={canManageLicenses} canReviewLegacy={canReviewLegacyLicenses} />;
       case 'categories': return <CategoryManagement canManage={authUser.permissions.includes('categories:manage')} />;
-      case 'acceptance': return <AcceptanceManagement />;
-      case 'refunds': return <RefundManagement />;
-      case 'inventory': return <InventoryManagement />;
-      case 'settlement': return <SettlementManagement />;
-      case 'invoice': return <InvoiceManagement />;
-      case 'users': return <UserManagement />;
-      case 'roles': return <RoleManagement />;
+      case 'supply-trace': return <SupplyTraceLookup key={authUser.username} ownerKey={authUser.username} />;
+      case 'refunds': return <SupplierFulfillmentWorkspace key={`returns:${authUser.username}`} kind="returns" permissions={authUser.permissions} ownerKey={authUser.username} legacy={<RefundManagement />} />;
+      case 'inventory': return <SupplierFulfillmentWorkspace key={`inventory:${authUser.username}`} kind="inventory" permissions={authUser.permissions} ownerKey={authUser.username} legacy={<InventoryManagement />} />;
+      case 'settlement': return authUser.permissions.includes('drugs:finance:read') ? <DrugFinance key={authUser.username} invoice={false} permissions={authUser.permissions} /> : <SettlementManagement />;
+      case 'invoice': return authUser.permissions.includes('drugs:finance:read') ? <DrugFinance key={authUser.username} invoice permissions={authUser.permissions} /> : <p>未授权药品发票查询</p>;
+      case 'users': return <UserManagement key={authUser.username} ownerKey={authUser.username} permissions={authUser.permissions} />;
+      case 'roles': return <RoleManagement key={authUser.username} ownerKey={authUser.username} canManage={authUser.permissions.includes('users:assignRole')} />;
       default: return <Dashboard />;
     }
+  };
+
+  const visibleNavItem = (id: string) => {
+    switch (id) {
+      case 'integration':
+      case 'settings': return authUser.permissions.includes('integration:read');
+      case 'drug-settings':
+      case 'operation-logs': return authUser.permissions.includes('integration:manage');
+      case 'roles': return authUser.permissions.includes('users:assignRole');
+      case 'supply-trace':
+      case 'drug-sync': return canReadDrugs;
+      case 'orders': return canReadDrugs || canUseGoodsProcurement;
+      default: return true;
+    }
+  };
+
+  const navigate = (id: string) => {
+    setActiveNav(id);
+    if (isMobile) setMobileNavOpen(false);
   };
 
   return (
@@ -169,13 +230,44 @@ export default function AppLayout({ authUser, onLogout }: AppLayoutProps) {
               {(!sidebarCollapsed || isMobile) && (
                 <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500">{group.title}</div>
               )}
-              {group.items.filter(item => !['integration', 'settings'].includes(item.id) || authUser.permissions.includes('integration:read')).map((item) => (
-                <button key={item.id} onClick={() => { setActiveNav(item.id); if (isMobile) setMobileNavOpen(false); }}
+              {group.items.filter(item => visibleNavItem(item.id)).map((item) => item.id === 'orders' ? (
+                <div key={item.id}>
+                  <button type="button" aria-label={item.label} aria-expanded={expandedSidebar && purchaseExpanded}
+                    aria-controls={procurementMenuId}
+                    onClick={() => {
+                      if (expandedSidebar) setPurchaseExpanded(open => !open);
+                      else { setSidebarCollapsed(false); setPurchaseExpanded(true); }
+                    }}
+                    className={`group flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${procurementActive ? 'bg-white/10 text-white' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'}`}>
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-cyan-200">
+                      <item.icon aria-hidden="true" className="size-4" />
+                    </span>
+                    {expandedSidebar && <>
+                      <span className="flex-1 truncate text-sm font-medium">{item.label}</span>
+                      <ChevronDown aria-hidden="true" className={`size-4 shrink-0 transition-transform ${purchaseExpanded ? '' : '-rotate-90'}`} />
+                    </>}
+                  </button>
+                  <ul id={procurementMenuId} hidden={!expandedSidebar || !purchaseExpanded} className="mt-1 space-y-1 pl-6">
+                    {procurementItems.filter(child => child.id !== 'acceptance' || canReadDrugs).map(child => {
+                      const current = procurementActive && currentSection === child.id;
+                      return <li key={child.id}>
+                        <button type="button" aria-current={current ? 'page' : undefined}
+                          onClick={() => { setPurchaseSection(child.id); navigate('orders'); }}
+                          className={`w-full rounded-md px-3 py-2 text-left text-sm transition-colors ${current ? 'bg-white font-medium text-slate-950' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'}`}>
+                          {child.label}
+                        </button>
+                      </li>;
+                    })}
+                  </ul>
+                </div>
+              ) : (
+                <button key={item.id} type="button" aria-label={item.label} aria-current={activeNav === item.id ? 'page' : undefined}
+                  onClick={() => navigate(item.id)}
                   className={`group relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-all ${activeNav === item.id ? 'bg-white text-slate-950 shadow-lg shadow-slate-950/20' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'}`}>
                   <span className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${activeNav === item.id ? 'bg-cyan-100 text-cyan-700' : 'bg-white/[0.06] text-slate-400 group-hover:text-cyan-200'}`}>
                     <item.icon className="size-4" />
                   </span>
-                  {(!sidebarCollapsed || isMobile) && (
+                  {expandedSidebar && (
                     <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{item.label}</span></span>
                   )}
                 </button>
@@ -201,11 +293,23 @@ export default function AppLayout({ authUser, onLogout }: AppLayoutProps) {
                 <ChevronRight className="size-3" />
                 <span>{activeNavItem!.label}</span>
               </div>
-              <h1 className="text-xl font-semibold leading-tight text-slate-950">{activeNavItem!.label}</h1>
-              <p className="hidden text-sm text-slate-500 md:block">{navDescriptions[activeNav]}</p>
+              {procurementActive ? (
+                <h1 className="text-xl font-semibold leading-tight text-slate-950">
+                  {procurementItems.find(item => item.id === currentSection)?.label}
+                </h1>
+              ) : <>
+                <h1 className="text-xl font-semibold leading-tight text-slate-950">{activeNavItem!.label}</h1>
+                <p className="hidden text-sm text-slate-500 md:block">{navDescriptions[activeNav]}</p>
+              </>}
             </div>
           </div>
           <div className="ml-auto flex items-center gap-2 md:gap-4">
+            {activeNav !== 'licenses' && pendingLicenseRollbacks > 0 && <Button
+              type="button" variant="outline" size="sm" className="border-destructive/40 text-destructive"
+              onClick={() => { setActiveNav('licenses'); setMobileNavOpen(false); }}>
+              <AlertTriangle aria-hidden="true" />
+              {pendingLicenseRollbacks} 项证照待回滚
+            </Button>}
             <button type="button" onClick={() => setShowAiSearchDialog(true)} className="relative hidden items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-500 shadow-sm transition-colors hover:bg-slate-50 md:flex">
               <Search className="size-4" />
               <span>AI搜索</span>

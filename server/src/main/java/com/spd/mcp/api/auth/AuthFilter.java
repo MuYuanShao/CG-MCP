@@ -25,7 +25,10 @@ public class AuthFilter extends OncePerRequestFilter {
   private final TenantContext tenantContext;
   private final ObjectMapper objectMapper;
 
-  public AuthFilter(AuthTokenService tokenService, AuthContext authContext, TenantContext tenantContext, ObjectMapper objectMapper) {
+  private final AuthRepository accounts;
+
+  public AuthFilter(AuthTokenService tokenService, AuthContext authContext, TenantContext tenantContext, ObjectMapper objectMapper, AuthRepository accounts) {
+    this.accounts = accounts;
     this.tokenService = tokenService;
     this.authContext = authContext;
     this.tenantContext = tenantContext;
@@ -57,7 +60,7 @@ public class AuthFilter extends OncePerRequestFilter {
       return;
     }
     try {
-      AuthenticatedUser user = tokenService.verify(authorization.substring(7));
+      AuthenticatedUser user = tokenService.verifyAccount(authorization.substring(7), accounts);
       if (!user.tenantId().equals(tenantContext.currentTenantId())) {
         writeUnauthorized(response, "TENANT_MISMATCH", "租户上下文不匹配");
         return;

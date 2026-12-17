@@ -1,0 +1,25 @@
+openapi: 3.0.3
+info: {title: 本人药品对接记录, version: '1.0'}
+paths:
+  /api/spd-instances/{instanceId}/drug-operations:
+    parameters:
+      - {name: instanceId, in: path, required: true, schema: {type: string}}
+    get:
+      summary: 分页读取当前启用绑定范围内的本人发送记录
+      parameters:
+        - {name: page, in: query, schema: {type: integer, minimum: 1, default: 1}}
+      responses:
+        '200': {description: 'data 包含 items 和 hasMore，每页最多20条。条目包含id、requestKey、kind、drugId、accepted、errorCode、createdAt、updatedAt。'}
+        '403': {description: 缺少药品读取权限}
+  /api/spd-instances/{instanceId}/drug-operations/{id}/reconcile:
+    parameters:
+      - {name: instanceId, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      summary: 使用记录中的原请求号查询SPD回执
+      description: 需要药品读取权限及原启用绑定。只向SPD发送GET，可重复查询。没有回执时保留原记录。重试沿用原提交或上传入口及原内容。
+      responses:
+        '200': {description: data 包含 accepted 以及适用的 businessStatus 或 available}
+        '403': {description: 当前授权不可用}
+        '404': {description: 本人记录不可见或上游尚无回执}
+        '503': {description: SPD暂不可达}

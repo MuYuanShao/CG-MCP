@@ -71,6 +71,14 @@ public class SupplierRepository {
   }
 
   public int delete(long tenantId, long id) {
+    if (jdbcTemplate.queryForList("SELECT id FROM biz_supplier WHERE tenant_id=? AND id=? AND deleted=0 FOR UPDATE", tenantId,id).isEmpty())
+      throw new com.spd.mcp.api.common.BusinessException("SUPPLIER_NOT_FOUND","供应商不存在");
+    int linked=jdbcTemplate.queryForObject("""
+        SELECT EXISTS(SELECT 1 FROM sys_user WHERE tenant_id=? AND supplier_id=? AND deleted=0)
+            OR EXISTS(SELECT 1 FROM biz_supplier_hospital WHERE tenant_id=? AND supplier_id=?)
+            OR EXISTS(SELECT 1 FROM spd_drug_supplier_mapping WHERE tenant_id=? AND local_supplier_id=?)
+        """,Integer.class,tenantId,id,tenantId,id,tenantId,id);
+    if(linked!=0) throw new com.spd.mcp.api.common.BusinessException("SUPPLIER_IN_USE","该供应商仍有关联用户、合作医院或院方映射，无法删除");
     return jdbcTemplate.update("""
         UPDATE biz_supplier
         SET deleted = 1, updated_time = CURRENT_TIMESTAMP

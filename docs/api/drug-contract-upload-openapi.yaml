@@ -1,0 +1,83 @@
+openapi: 3.0.3
+info: {title: 供应商合同独立上传, version: '1.0'}
+paths:
+  /api/spd-instances/{instanceId}/drugs/{drugId}/contracts/uploads:
+    post:
+      summary: 为已有品规单独上传合同附件
+      description: >-
+        需要 drugs:read 与 drugs:contracts:upload，两者分别核对；药品资料提交权限不隐含合同上传。
+        上传成功只表示文件与归属已登记，不代表合同审批通过。读取权限不能替代上传权限，回查走 by-key。
+      parameters:
+        - {name: instanceId, in: path, required: true, schema: {type: string}}
+        - {name: drugId, in: path, required: true, schema: {type: integer, minimum: 1}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, pattern: '^[A-Za-z0-9_-]{16,100}$'}}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, expiryDate]
+              properties:
+                file: {type: string, format: binary, description: PDF/PNG/JPEG，≤10 MiB}
+                expiryDate: {type: string, format: date, description: 合同有效期，不得早于当天}
+                returnDeadline: {type: string, format: date, description: 普通退换货截止日期，可空}
+                nearExpiryReturnMonths: {type: integer, minimum: 1, maximum: 120}
+      responses:
+        '200': {description: 回执含 id、uploadKey、contractId、fileName、fileSize、expiryDate、accepted、available；accepted 为 false 表示结果待核实}
+        '400': {description: CONTRACT_UPLOAD_INVALID、CONTRACT_FILE_INVALID、CONTRACT_EXPIRY_INVALID、CONTRACT_RETURN_DEADLINE_INVALID、CONTRACT_RETURN_MONTHS_INVALID}
+        '401': {description: MCP未登录}
+        '403': {description: PERMISSION_DENIED 或 CONTRACT_ACCESS_DENIED}
+        '409': {description: DRUG_OPERATION_SCOPE_CHANGED，同一上传号对应的绑定或目标已变化}
+        '413': {description: 文件为空或超过 10 MiB；容器上限为 max-file-size 10 MB、max-request-size 12 MB}
+        '503': {description: CONTRACT_UPLOAD_RESULT_UNCERTAIN（保留原上传号核实）、DRUG_SECRET_MISSING}
+  /api/spd-instances/{instanceId}/drugs/{drugId}/contracts/uploads/by-key/{key}:
+    get:
+      summary: 按原上传号核实合同上传结果
+      description: >-
+        只读回查，不重传文件。404 仅在 SPD 明确表示"未查到本人上传结果"时透传：优先认错误码
+        （CONTRACT_UPLOAD_NOT_FOUND、UPLOAD_RESULT_NOT_FOUND），其次是既有文案；其他 404 一律转 503。
+      parameters:
+        - {name: instanceId, in: path, required: true, schema: {type: string}}
+        - {name: drugId, in: path, required: true, schema: {type: integer, minimum: 1}}
+        - {name: key, in: path, required: true, schema: {type: string, pattern: '^[A-Za-z0-9_-]{16,100}$'}}
+      responses:
+        '200': {description: 回执，字段与上传响应一致}
+        '404': {description: 尚未查到该上传号，不得据此判定失败}
+        '503': {description: CONTRACT_UPLOAD_LOOKUP_FAILED，无法确认结果}
+  /api/v1/integration/mcp/drugs/{drugId}/contracts/uploads:
+    post:
+      summary: SPD-Z 接收合同文件原始字节
+      description: >-
+        使用合同 V3 签名：签名正文依次为 MCP-CONTRACT-V3、方法、含查询串的原始路径、客户端、租户、用户、供应商、
+        上传号、文件 SHA-256、Base64 文件名、内容类型、有效期、时间戳、nonce。正文是文件原始字节，不使用 JSON 或 Base64 承载。
+        同一上传号的文件、元数据或目标不一致时返回 409，不覆盖首次结果。
+      parameters:
+        - {name: x-mcp-upload-version, in: header, required: true, schema: {type: string, enum: ['3']}}
+        - {name: x-mcp-idempotency-key, in: header, required: true, schema: {type: string, pattern: '^[A-Za-z0-9_-]{16,100}$'}}
+        - {name: x-mcp-file-name, in: header, required: true, schema: {type: string, description: 文件名 UTF-8 字节的标准 Base64}}
+        - {name: x-mcp-file-type, in: header, required: true, schema: {type: string, enum: [application/pdf, image/png, image/jpeg]}}
+        - {name: x-mcp-expiry-date, in: header, required: true, schema: {type: string, format: date}}
+        - {name: returnDeadline, in: query, required: false, schema: {type: string, format: date}}
+        - {name: nearExpiryReturnMonths, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 120}}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '200': {description: '{success:true,data:{uploadKey,accepted,available,contractId,fileName,fileSize,expiryDate}}'}
+        '400': {description: 文件名、有效期、退货参数或文件正文不符合要求}
+        '401': {description: 签名、时间戳或 nonce 无效}
+        '403': {description: 绑定、供应商或合同上传权限不可用}
+        '404': {description: 药品不存在或当前供应商无权访问}
+        '409': {description: 同一上传号的文件、元数据或目标不一致，或上次结果仍待核实}
+        '413': {description: 文件为空或超过 10 MiB}
+  /api/v1/integration/mcp/drugs/{drugId}/contracts/uploads/by-key/{key}:
+    get:
+      summary: SPD-Z 按上传号回查本人结果
+      description: 使用既有 GET 签名，按客户端、租户、用户与供应商限定范围；未查到返回 404 并携带 CONTRACT_UPLOAD_NOT_FOUND。
+      responses:
+        '200': {description: 与上传响应相同的回执}
+        '404': {description: 未查到本人上传结果，携带稳定错误码}
+        '403': {description: 读取签名或绑定无效}

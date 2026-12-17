@@ -1,0 +1,30 @@
+import fs from 'node:fs';
+import { chromium } from '@playwright/test';
+const values=Object.fromEntries(fs.readFileSync(new URL('../../.env',import.meta.url),'utf8').split(/\r?\n/).filter(line=>/^[A-Z_]+=/.test(line)).map(line=>[line.slice(0,line.indexOf('=')),line.slice(line.indexOf('=')+1).trim()]));
+const original=JSON.parse(fs.readFileSync('output/drug-submission-browser-evidence.json','utf8'));
+const browser=await chromium.launch({headless:true,channel:'msedge'});
+try {
+  const context=await browser.newContext({viewport:{width:1440,height:1000}});context.setDefaultTimeout(20000);
+  const loginResponse=await context.request.post('http://127.0.0.1:17173/api/auth/login',{data:{username:'testMCP',password:values.MCP_TEST_PASSWORD}});
+  const login=await loginResponse.json();if(!loginResponse.ok())throw new Error('Test login failed');
+  const {token:ignored,...user}=login.data;await context.addInitScript(user=>sessionStorage.setItem('spd_auth_user',JSON.stringify(user)),user);
+  const page=await context.newPage();await page.goto('http://127.0.0.1:17173');
+  await page.getByRole('button',{name:'药品目录',exact:true}).click();await page.getByRole('combobox').first().selectOption('spd-z-local-drugs');
+  await page.getByText('资料提交与本人记录',{exact:true}).click();
+  const oldArticle=page.locator('article').filter({has:page.getByText(`提交号：${original.key}`,{exact:true})});
+  await oldArticle.getByRole('button',{name:'修改后重新申请',exact:true}).click();
+  await page.getByText(new RegExp(`正在重新申请：${original.id}`)).waitFor();
+  await page.getByLabel('规格 *',{exact:true}).fill('TEST-ONLY-UI-RESUBMITTED');
+  const submitted=page.waitForResponse(response=>response.request().method()==='POST'&&response.url().endsWith(`/${original.id}/resubmissions`));
+  await page.getByRole('button',{name:'提交新的申请',exact:true}).click();
+  const response=await submitted;const body=await response.json();if(!response.ok())throw new Error(body.message);
+  if(body.data.parentSubmissionId!==original.id||body.data.pendingId===original.pendingId||body.data.businessStatus!=='PENDING')throw new Error('Unexpected resubmission receipt');
+  await oldArticle.getByText(`已重新申请，新申请：${body.data.id}`,{exact:true}).waitFor();
+  if(await oldArticle.getByRole('button',{name:'修改后重新申请',exact:true}).count())throw new Error('Superseded original still editable');
+  await oldArticle.getByRole('button',{name:'查看提交历史',exact:true}).click();
+  await page.getByText('版本 0 · 首次提交',{exact:true}).waitFor();await page.getByText('版本 1 · 重新申请',{exact:true}).waitFor();
+  await page.getByText('驳回原因：审批驳回',{exact:true}).waitFor();
+  await page.screenshot({path:'output/drug-resubmission-browser-review.png',fullPage:true,animations:'disabled'});
+  fs.writeFileSync('output/drug-resubmission-browser-evidence.json',JSON.stringify({parent:original.id,id:body.data.id,pendingId:body.data.pendingId,key:body.data.submissionKey},null,2));
+  console.log('PASS: browser edit of rejected draft, linked new application, superseded original locked, two history entries and original rejection reason.');
+}finally{await browser.close();}

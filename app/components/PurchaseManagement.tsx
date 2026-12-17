@@ -39,6 +39,8 @@ import { getStoredAuthUser } from '../services/auth';
 
 interface PurchaseManagementProps {
   isAdministrator?: boolean;
+  tab?: 'plan' | 'order';
+  onTabChange?: (tab: 'plan' | 'order') => void;
 }
 
 interface PurchasePlan {
@@ -165,9 +167,14 @@ const mapBusinessOrderToPurchaseOrder = (order: BusinessDocument): PurchaseOrder
   status: order.status as PurchaseOrder['status'],
 });
 
-export default function PurchaseManagement({ isAdministrator = false }: PurchaseManagementProps) {
+export default function PurchaseManagement({ isAdministrator = false, tab, onTabChange }: PurchaseManagementProps) {
   const { notify, confirm } = useFeedback();
-  const [activeTab, setActiveTab] = useState<'plan' | 'order'>('plan');
+  const [localTab, setLocalTab] = useState<'plan' | 'order'>('plan');
+  const activeTab = tab ?? localTab;
+  const setActiveTab = (next: 'plan' | 'order') => {
+    if (tab === undefined) setLocalTab(next);
+    onTabChange?.(next);
+  };
   const [showApprovalScopeDialog, setShowApprovalScopeDialog] = useState(false);
   const [showPlanEditDialog, setShowPlanEditDialog] = useState(false);
   const [planEditForm, setPlanEditForm] = useState({ quantity: 1, unitPrice: 0.01, expectedDeliveryDate: '' });
@@ -485,7 +492,7 @@ export default function PurchaseManagement({ isAdministrator = false }: Purchase
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-2 border-b border-border">
+      {tab === undefined && <div className="flex gap-2 border-b border-border">
         <button onClick={() => setActiveTab('plan')}
           className={`px-4 py-2 border-b-2 transition-colors ${activeTab === 'plan' ? 'border-primary text-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
           采购计划
@@ -494,7 +501,7 @@ export default function PurchaseManagement({ isAdministrator = false }: Purchase
           className={`px-4 py-2 border-b-2 transition-colors ${activeTab === 'order' ? 'border-primary text-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
           采购订单
         </button>
-      </div>
+      </div>}
 
       {activeTab === 'plan' && (
         <PurchasePlansTab

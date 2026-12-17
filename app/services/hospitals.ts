@@ -1,3 +1,4 @@
+import type { MasterIdentity } from './masterData';
 import { requestJson } from '../lib/api';
 import type { PageResult } from './purchase';
 import { toPageResult } from './pagination';
@@ -5,6 +6,7 @@ import { toPageResult } from './pagination';
 export type HospitalStatus = 'active' | 'inactive';
 
 export type HospitalItem = {
+  identity?: MasterIdentity;
   id: number;
   code: string;
   name: string;
@@ -19,18 +21,18 @@ export type HospitalItem = {
 export type HospitalPayload = Pick<
   HospitalItem,
   'code' | 'name' | 'level' | 'city' | 'contact' | 'phone' | 'status'
->;
+> & { identity?: MasterIdentity };
 
 export const hospitalQueryKey = ['hospitals'] as const;
 
 export async function listHospitals(current = 1, size = 20) {
   const search = new URLSearchParams({ current: String(current), size: String(size) });
-  const result = await requestJson<PageResult<HospitalItem> | HospitalItem[]>(`/hospitals?${search.toString()}`);
+  const result = await requestJson<PageResult<HospitalItem> | HospitalItem[]>(`/master-data/hospitals?${search.toString()}`);
   return toPageResult(result.data);
 }
 
 export async function createHospital(payload: HospitalPayload) {
-  const result = await requestJson<HospitalItem>('/hospitals', {
+  const result = await requestJson<HospitalItem>('/master-data/hospitals', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -38,7 +40,7 @@ export async function createHospital(payload: HospitalPayload) {
 }
 
 export async function updateHospital(id: number, payload: HospitalPayload) {
-  const result = await requestJson<HospitalItem>(`/hospitals/${id}`, {
+  const result = await requestJson<HospitalItem>(`/master-data/hospitals/${id}`, {
     method: 'PUT',
     body: JSON.stringify(payload),
   });

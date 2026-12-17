@@ -12,13 +12,15 @@ import {
   FileCheck,
 } from 'lucide-react';
 import { login, type StoredUser } from '../services/auth';
+import { ApiError } from '../lib/api';
 import { Button } from './ui/button';
 
 interface LoginPageProps {
   onLoginSuccess: (user: StoredUser) => void;
+  sessionMessage?: string;
 }
 
-export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
+export default function LoginPage({ onLoginSuccess, sessionMessage }: LoginPageProps) {
   const queryClient = useQueryClient();
   const [loginForm, setLoginForm] = useState({ username: 'root', password: '' });
 
@@ -110,6 +112,7 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
               <p className="mt-2 text-sm leading-6 text-slate-500">请输入管理员账号后继续访问业务系统。</p>
             </div>
             <div className="space-y-5">
+              {sessionMessage && <p role="alert" className="text-sm text-red-600">{sessionMessage}</p>}
               <label className="block">
                 <span className="mb-2 block text-sm font-medium text-slate-700">用户名</span>
                 <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 px-3 transition focus-within:border-[#0f172a] focus-within:bg-white focus-within:ring-4 focus-within:ring-slate-900/8">
@@ -137,6 +140,15 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
                   />
                 </div>
               </label>
+              {loginMutation.isError && (
+                <p role="alert" className="text-sm text-red-600">
+                  {loginMutation.error instanceof ApiError
+                    ? loginMutation.error.status >= 500
+                      ? '登录服务暂不可用，请确认后端服务已启动后重试。'
+                      : loginMutation.error.message
+                    : '无法连接登录服务，请检查网络和后端服务后重试。'}
+                </p>
+              )}
               <Button
                 type="submit"
                 size="lg"

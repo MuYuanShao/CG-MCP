@@ -1,0 +1,43 @@
+import fs from 'node:fs';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';
+import {env,mcpRead,spdRead,jsonRows,api,ok} from './master_live_support.mjs';
+const mcp='http://127.0.0.1:18081',spd='http://127.0.0.1:28080';
+const headers={'x-api-key':env.APP_API_KEY};
+const evidence={startedAt:new Date().toISOString(),checks:[]};
+const save=()=>fs.writeFileSync('output/master-live-setup.json',JSON.stringify(evidence,null,2));
+const hash=value=>createHash('sha256').update(value).digest('hex');
+try{
+ for(const base of [mcp,spd]){const r=await fetch(base+'/actuator/health',{signal:AbortSignal.timeout(5000)});assert(r.ok,'临时服务未就绪');}
+ const admin=ok(await api(mcp,'/api/auth/login',null,'POST',{username:env.APP_ADMIN_USERNAME,password:env.APP_ADMIN_PASSWORD},headers));
+ const hospitalAdmin=ok(await api('http://127.0.0.1:8082','/api/v1/auth/login',null,'POST',{username:'admin',password:'admin123'}));
+ assert(hospitalAdmin.userInfo.roles.includes('R01'),'院方账号不具备真实管理员角色');
+ const hospital=ok(await api(mcp,'/api/master-data/hospitals',admin.token,'GET',undefined,headers)).find(h=>h.id===9002);
+ const supplier=ok(await api(mcp,'/api/master-data/suppliers',admin.token,'GET',undefined,headers)).find(s=>s.id===1);
+ assert.equal(hospital.name,'SPD-Z本机联调医院');assert.equal(hospital.code,'SPD-Z-LOCAL-DRUGS');assert.equal(supplier.name,'testMCP');
+ const enterprise=jsonRows(spdRead("SELECT JSON_OBJECT('id',id,'name',name,'creditCode',credit_code,'legalPerson',legal_person,'enabled',enabled,'deleted',deleted,'firstTimeAuditStatus',first_time_audit_status,'locked',locked,'blacklisted',blacklisted) FROM supplier WHERE id=23"))[0];assert.equal(enterprise.name,'testMCP');assert(enterprise.creditCode,'院方测试企业缺信用代码');
+ evidence.before={hospital,supplier,enterprise,relations:Number(mcpRead('SELECT COUNT(*) FROM biz_supplier_hospital WHERE tenant_id=1 AND supplier_id=1 AND hospital_id=9002'))};
+ evidence.qualificationsHash=hash(spdRead('SELECT * FROM supplier_license WHERE supplier_id=23 ORDER BY id'));
+ evidence.orderFingerprint=hash(spdRead('SELECT id,po_number,supplier_id,logistics_status,total_amount FROM purchase_order ORDER BY id'));
+ const originalIdentity=ok(await api(spd,'/api/v1/license/hospital-identity',hospitalAdmin.token));evidence.before.spdIdentity=originalIdentity;save();
+ const profile={insuranceCode:'',registrationNumber:'',creditCode:'',province:'',district:'',address:'',institutionType:'',testInstitution:true,verificationStatus:'UNVERIFIED',verificationSource:'',verificationNote:'仅供本机联调测试，非真实医保医院登记资料'};
+ assert((hospital.identity?.revision??0)===0||hospital.identity.testInstitution===true,'不能覆盖已有正式医院身份');
+ const hospitalBody=Object.fromEntries(['code','name','level','city','contact','phone','status'].map(k=>[k,hospital[k]]));
+ const h=ok(await api(mcp,'/api/master-data/hospitals/9002',admin.token,'PUT',{...hospitalBody,identity:{...profile,revision:hospital.identity?.revision??0}},headers));evidence.hospitalIdentity=h.identity;
+ assert((originalIdentity.revision??0)===0||originalIdentity.testInstitution===true,'不能覆盖院方正式身份');
+ evidence.spdIdentity=ok(await api(spd,'/api/v1/license/hospital-identity',hospitalAdmin.token,'PUT',{...profile,name:hospital.name,localCode:hospital.code,revision:originalIdentity.revision??0}));
+ const supplierBody=Object.fromEntries(['code','name','category','city','contact','phone','status'].map(k=>[k,supplier[k]]));
+ const s=ok(await api(mcp,'/api/master-data/suppliers/1',admin.token,'PUT',{...supplierBody,identity:{...(supplier.identity??{}),creditCode:enterprise.creditCode,legalPerson:enterprise.legalPerson??'',verificationStatus:'UNVERIFIED',verificationNote:'仅供本机联调测试企业资料，沿用已存在的院方名单，不作为正式核验',revision:supplier.identity?.revision??0}},headers));evidence.supplierIdentity=s.identity;
+ evidence.checks.push('通过真实管理接口配置同一本机联调医院；官方医保机构编码明确留空，未伪造官网身份');
+ const first=ok(await api(spd,'/api/v1/drug-catalog/approval-flows/first-supplier',hospitalAdmin.token));
+ const cooperation=ok(await api(spd,'/api/v1/drug-catalog/approval-flows/supplier-cooperation',hospitalAdmin.token));evidence.before.flow=cooperation;evidence.firstSupplierFlowHash=hash(JSON.stringify(first));save();
+ assert(first.enabled&&first.steps.filter(s=>s.enabled).length>0,'现有企业审核流程不可用');
+ const flow={...cooperation,steps:first.steps,enabled:true,description:'本机联调：沿用本院现有企业审核步骤；合作审批不代替首营、药品、合同或证照准入。'};
+ ok(await api(spd,'/api/v1/drug-catalog/approval-flows',hospitalAdmin.token,'POST',flow));
+ const configured=ok(await api(spd,'/api/v1/drug-catalog/approval-flows/supplier-cooperation',hospitalAdmin.token));evidence.approvalSteps=configured.steps.filter(s=>s.enabled);assert.equal(hash(JSON.stringify(ok(await api(spd,'/api/v1/drug-catalog/approval-flows/first-supplier',hospitalAdmin.token)))),evidence.firstSupplierFlowHash);
+ const subject=ok(await api(mcp,'/api/auth/login',null,'POST',{username:'testMCP',password:env.MCP_TEST_PASSWORD},headers));
+ const check=ok(await api(mcp,'/api/spd-instances/spd-z-local-drugs/cooperation/identity-check',subject.token,'GET',undefined,headers));assert.equal(check.matches,true,JSON.stringify(check.differences));
+ const targets=ok(await api(mcp,'/api/master-data/suppliers/1/cooperation-targets',subject.token,'GET',undefined,headers));assert(targets.some(t=>t.hospitalId===9002&&t.instanceId==='spd-z-local-drugs'));
+ evidence.checks.push('医院身份字段两端真实回读一致；本人医院目标和企业绑定正确，日常实例地址未改绑');
+ evidence.checks.push('合作审批通过正常管理接口沿用院方原有审核步骤；原首营流程保持不变');
+ assert.equal(hash(spdRead('SELECT * FROM supplier_license WHERE supplier_id=23 ORDER BY id')),evidence.qualificationsHash);
+ evidence.ready=true;save();console.log(JSON.stringify({ready:true,approvalSteps:evidence.approvalSteps.map(s=>s.name),checks:evidence.checks},null,2));
+}catch(error){evidence.failure=error.message;save();let message=error.message;for(const secret of [env.APP_ADMIN_PASSWORD,env.MCP_TEST_PASSWORD,'admin123'])if(secret)message=message.replaceAll(secret,'[redacted]');throw new Error(message);}

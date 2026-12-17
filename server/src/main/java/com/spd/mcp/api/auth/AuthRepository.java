@@ -17,10 +17,10 @@ public class AuthRepository {
 
   public Optional<UserAccount> findActiveUser(long tenantId, String username) {
     return jdbcTemplate.query("""
-        SELECT u.id, u.tenant_id, u.username, u.password_hash, u.real_name, r.role_code
+        SELECT u.id, u.tenant_id, u.username, u.password_hash, u.real_name, r.role_code, u.auth_version
         FROM sys_user u
         JOIN sys_user_role ur ON ur.user_id = u.id
-        JOIN sys_role r ON r.tenant_id = u.tenant_id AND r.id = ur.role_id AND r.deleted = 0
+        JOIN sys_role r ON r.tenant_id = u.tenant_id AND r.id = ur.role_id AND r.deleted = 0 AND r.status = 1
         WHERE u.tenant_id = ? AND u.username = ? AND u.deleted = 0 AND u.status = 1
         ORDER BY CASE
           WHEN UPPER(r.role_code) IN ('ADMIN', 'ROLE_ADMIN', 'SPD_ADMIN', 'SYSTEM_ADMIN') THEN 0
@@ -34,17 +34,18 @@ public class AuthRepository {
             rs.getString("username"),
             rs.getString("password_hash"),
             rs.getString("real_name"),
-            rs.getString("role_code")),
+            rs.getString("role_code"),
+            rs.getLong("auth_version")),
         tenantId,
         username).stream().findFirst();
   }
 
   public Optional<UserAccount> findActiveUserById(long tenantId, long userId) {
     return jdbcTemplate.query("""
-        SELECT u.id, u.tenant_id, u.username, u.password_hash, u.real_name, r.role_code
+        SELECT u.id, u.tenant_id, u.username, u.password_hash, u.real_name, r.role_code, u.auth_version
         FROM sys_user u
         JOIN sys_user_role ur ON ur.user_id = u.id
-        JOIN sys_role r ON r.tenant_id = u.tenant_id AND r.id = ur.role_id AND r.deleted = 0
+        JOIN sys_role r ON r.tenant_id = u.tenant_id AND r.id = ur.role_id AND r.deleted = 0 AND r.status = 1
         WHERE u.tenant_id = ? AND u.id = ? AND u.deleted = 0 AND u.status = 1
         ORDER BY CASE
           WHEN UPPER(r.role_code) IN ('ADMIN', 'ROLE_ADMIN', 'SPD_ADMIN', 'SYSTEM_ADMIN') THEN 0
@@ -58,7 +59,8 @@ public class AuthRepository {
             rs.getString("username"),
             rs.getString("password_hash"),
             rs.getString("real_name"),
-            rs.getString("role_code")),
+            rs.getString("role_code"),
+            rs.getLong("auth_version")),
         tenantId,
         userId).stream().findFirst();
   }
@@ -68,7 +70,8 @@ public class AuthRepository {
         SELECT DISTINCT p.permission_code
         FROM sys_user_role ur
         JOIN sys_user u ON u.id = ur.user_id
-        JOIN sys_role_permission rp ON rp.role_id = ur.role_id
+        JOIN sys_role r ON r.id=ur.role_id AND r.tenant_id=u.tenant_id AND r.deleted=0 AND r.status=1
+        JOIN sys_role_permission rp ON rp.role_id = r.id
         JOIN sys_permission p ON p.id = rp.permission_id
         WHERE u.tenant_id = ? AND ur.user_id = ? AND u.deleted = 0
         """,

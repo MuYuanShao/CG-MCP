@@ -55,7 +55,13 @@ public class AuthController {
       @RequestBody(required = false) RefreshRequest request,
       HttpServletRequest httpRequest,
       HttpServletResponse httpResponse) {
-    AuthSession session = authService.refresh(resolveRefreshToken(httpRequest, request == null ? null : request.refreshToken()));
+    String expectedAccountId = request == null ? null : request.expectedAccountId();
+    if (StringUtils.hasText(refreshTokenFromCookie(httpRequest)) && !StringUtils.hasText(expectedAccountId)) {
+      throw new BusinessException("TOKEN_INVALID", "请重新登录", HttpStatus.UNAUTHORIZED);
+    }
+    AuthSession session = authService.refresh(
+        resolveRefreshToken(httpRequest, request == null ? null : request.refreshToken()),
+        expectedAccountId);
     setRefreshCookie(httpResponse, session.refreshToken());
     return ApiResponse.success(session.response());
   }

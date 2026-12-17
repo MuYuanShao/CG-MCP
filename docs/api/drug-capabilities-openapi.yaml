@@ -1,0 +1,24 @@
+openapi: 3.0.3
+info: {title: 药品接入能力查询, version: '1.0'}
+paths:
+  /api/spd-instances/{instanceId}/drug-capabilities:
+    get:
+      summary: 查询当前用户在选定医院的有效药品能力
+      description: MCP本地权限与SPD实时授权取交集。只读提示接口，不签发写入凭证；业务请求仍逐次授权。无业务写入、无自动写重试，不返回密钥、供应商名单或其他用户信息。
+      parameters:
+        - {name: instanceId, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 标准data响应，布尔值read、submit、contractUpload、export。缺失字段或非布尔值视为上游无效响应502，不能默认开启。
+        '401': {description: MCP未登录}
+        '403': {description: 无药品读取权限、实例/身份绑定不可用或SPD授权被拒绝}
+        '502': {description: SPD接口不可用或能力响应格式无效}
+        '503': {description: 接入密钥未配置}
+  /api/v1/integration/mcp/drugs/capabilities:
+    get:
+      summary: SPD返回当前已验证接入主体的实时授权
+      description: 使用既有GET签名，覆盖方法、完整原始路径、客户端、租户、用户、供应商、时间及nonce。按启用客户端、主体与供应商查询已有can_submit、can_upload_contract、can_export字段，不根据CG传入权限提升授权。read来自当前有效绑定；数据由数据库实时返回。
+      responses:
+        '200': {description: Result包装的四个布尔能力，no-store}
+        '401': {description: 身份、供应商、签名、时间或nonce无效}
+        '403': {description: 当前绑定已失效}

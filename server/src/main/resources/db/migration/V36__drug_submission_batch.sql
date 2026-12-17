@@ -1,0 +1,7 @@
+CREATE TABLE spd_drug_submission_batch (
+  scope_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+  revision CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  rows_json JSON NOT NULL,
+  lease_until DATETIME(3),
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

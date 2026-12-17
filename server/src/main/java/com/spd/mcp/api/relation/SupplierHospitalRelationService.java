@@ -30,22 +30,16 @@ public class SupplierHospitalRelationService {
 
   @Transactional
   public List<Long> replaceSuppliersForHospital(long hospitalId, List<Long> supplierIds) {
-    repository.replaceSuppliersForHospital(tenantContext.currentTenantId(), hospitalId, supplierIds);
-    return supplierIds;
+    throw new com.spd.mcp.api.common.BusinessException("COOPERATION_APPROVAL_REQUIRED","请提交医院合作申请，由SPD-Z院方审核后生效");
   }
 
   @Transactional
   public List<Long> replaceHospitalsForSupplier(long supplierId, List<Long> hospitalIds) {
-    repository.replaceHospitalsForSupplier(tenantContext.currentTenantId(), supplierId, hospitalIds);
-    return hospitalIds;
+    throw new com.spd.mcp.api.common.BusinessException("COOPERATION_APPROVAL_REQUIRED","请提交医院合作申请，由SPD-Z院方审核后生效");
   }
 
   @Transactional
   public Map<Long, List<Long>> replaceHospitalsForSuppliers(List<Long> supplierIds, List<Long> hospitalIds) {
-    long tenantId = tenantContext.currentTenantId();
-    for (Long supplierId : supplierIds) {
-      repository.replaceHospitalsForSupplier(tenantId, supplierId, hospitalIds);
-    }
-    return repository.findHospitalIdsBySuppliers(tenantId);
+    throw new com.spd.mcp.api.common.BusinessException("COOPERATION_APPROVAL_REQUIRED","批量直接授权已停用，请逐医院提交合作申请并由院方审批");
   }
 }

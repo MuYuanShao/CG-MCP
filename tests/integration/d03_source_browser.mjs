@@ -1,0 +1,24 @@
+import fs from 'node:fs';import assert from 'node:assert/strict';
+import {chromium,expect} from '@playwright/test';import {env} from './master_live_support.mjs';
+// 仅在独立浏览器上下文拦截通知读取，验证难以靠现有日常数据构造的排队/未匹配状态；不写服务端。
+const evidence={date:'2026-11-26',checks:[],pageErrors:[],businessWrites:[],testReadFixtures:true,passed:false};let browser,page;
+try{
+ browser=await chromium.launch({channel:'chrome',headless:true,args:['--renderer-process-limit=1','--js-flags=--max-old-space-size=192']});
+ const context=await browser.newContext({viewport:{width:1440,height:1000}});page=await context.newPage();page.on('pageerror',e=>evidence.pageErrors.push(e.message));
+ page.on('request',r=>{const p=new URL(r.url()).pathname;if((p.includes('source-notices')||p.includes('/drug-sources/hunan/'))&&!['GET','HEAD','OPTIONS'].includes(r.method()))evidence.businessWrites.push({path:p,method:r.method()});});
+ await page.route('**/api/drug-sources/hunan/deliveries',route=>route.fulfill({json:{code:'SUCCESS',data:[{runId:'D03-TEST-OLDER',instanceId:'test-hospital',name:'仅供D03隔离验收',complete:false,lastError:'医院通知未完整受理',nextAttemptAt:'2026-11-26T10:00:00',waitingForPrevious:false},{runId:'D03-TEST-NEWER',instanceId:'test-hospital',name:'仅供D03隔离验收',complete:false,lastError:null,nextAttemptAt:'2026-11-26T10:01:00',waitingForPrevious:true}]}}));
+ await page.goto('http://localhost:17173/');await page.getByPlaceholder('请输入用户名',{exact:true}).fill(env.APP_ADMIN_USERNAME||'root');await page.getByPlaceholder('请输入密码',{exact:true}).fill(env.APP_ADMIN_PASSWORD||'admin123');await page.getByRole('button',{name:/登\s*录/}).click();await page.getByRole('button',{name:'药品目录',exact:true}).click();await page.getByRole('button',{name:'同步设置',exact:true}).click();
+ const settings=page.getByRole('dialog',{name:'招采目录同步设置'});await expect(settings.getByText(/等待上一版本投递完成/)).toBeVisible();await expect(settings.getByText(/投递失败，将重试：医院通知未完整受理/)).toBeVisible();await page.screenshot({path:'output/d03/mcp-delivery-queue.png',fullPage:true});evidence.checks.push('真实管理员登录及目录导航，隔离读取样本显示旧版失败和新版排队，不触发同步');await context.close();
+ const spd=await browser.newContext({viewport:{width:1600,height:1050}});page=await spd.newPage();page.on('pageerror',e=>evidence.pageErrors.push(e.message));
+ page.on('request',r=>{if(new URL(r.url()).pathname.includes('source-notices')&&!['GET','HEAD','OPTIONS'].includes(r.method()))evidence.businessWrites.push({path:new URL(r.url()).pathname,method:r.method()});});
+ await page.route('**/api/v1/drug-catalog/source-notices**',route=>{
+  const path=new URL(route.request().url()).pathname;const id=path.match(/source-notices\/(\d+)$/)?.[1];
+  const data=id?{id:Number(id),status:'UNMATCHED',drug_id:0,source_category:'目录A',before:{platformItemId:'TEST-D03-NOT-A-DRUG',catalogCategory:'目录A',tradeName:'旧测试名称'},after:{platformItemId:'TEST-D03-NOT-A-DRUG',catalogCategory:'目录A',tradeName:'新测试名称'},current:{},proposed:{tradeName:'新测试名称'}}:{content:[{id:1,platformItemId:'TEST-D03-NOT-A-DRUG',catalogCategory:'目录A',drugId:0,status:'UNMATCHED'},{id:2,platformItemId:'TEST-D03-NOT-A-DRUG',catalogCategory:'目录a',drugId:0,status:'UNMATCHED'}],total:2,open:2};
+  return route.fulfill({json:{success:true,code:'0',message:'OK',data}});
+ });
+ await page.goto('http://localhost:5173/login?redirect=/drug-catalog');await page.getByPlaceholder('请输入用户名',{exact:true}).fill('admin');await page.getByPlaceholder('请输入密码',{exact:true}).fill('admin123');await page.getByRole('button',{name:/登\s*录/}).click();await page.waitForURL('**/drug-catalog');
+ await page.getByRole('button',{name:/招采变更提醒/}).click();const list=page.getByRole('dialog',{name:'招采药品信息变更提醒',exact:true});await expect(list.getByRole('columnheader',{name:'来源目录属性',exact:true})).toBeVisible();await expect(list.getByText('目录A',{exact:true})).toBeVisible();await expect(list.getByText('目录a',{exact:true})).toBeVisible();await list.getByRole('button',{name:'核对变化'}).first().click();const detail=page.getByRole('dialog',{name:'核对招采药品变更',exact:true});await expect(detail.getByText('新测试名称',{exact:true})).toBeVisible();await expect(detail.getByRole('button',{name:'提交药品编辑审批'})).toBeDisabled();await expect(detail.getByRole('button',{name:'重新匹配平台品规'})).toBeEnabled();await page.screenshot({path:'output/d03/spd-source-category.png',fullPage:true});
+ evidence.checks.push('真实院方登录及导航，来源目录属性两行分开显示，前后值对比、未匹配禁止提交审批及重新匹配入口正常');
+ assert.equal(evidence.pageErrors.length,0);assert.equal(evidence.businessWrites.length,0);evidence.passed=true;await spd.close();
+}catch(error){evidence.error=error.message;process.exitCode=1;if(page&&!page.isClosed())await page.screenshot({path:'output/d03/browser-failure.png',fullPage:true});}
+finally{if(browser)await browser.close();fs.writeFileSync('output/d03/browser-evidence.json',JSON.stringify(evidence,null,2));console.log(JSON.stringify(evidence,null,2));}

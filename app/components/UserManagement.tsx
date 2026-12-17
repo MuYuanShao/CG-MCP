@@ -1,590 +1,123 @@
-import { useState } from 'react';
-import {
-  Search,
-  Plus,
-  Edit,
-  Trash2,
-  Download,
-  Upload,
-  Key,
-  UserCheck,
-  XCircle,
-} from 'lucide-react';
+import { useRef, useState, type FormEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { requestJson } from '../lib/api';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
 import { useFeedback } from './AppFeedback';
 
-interface User {
-  id: number;
-  username: string;
-  realName: string;
-  phone: string;
-  email: string;
-  deptName: string;
-  roleName: string;
-  status: 'active' | 'disabled' | 'locked';
+type User = {id:number;username:string;realName:string;phone:string|null;remark:string|null;email:string|null;status:number;supplierId:number|null;supplierName:string|null};
+type Supplier = {id:number;name:string};
+type Action = {kind:'create'} | {kind:'edit'|'password'; user:User} | {kind:'delete'; users:User[]} | {kind:'import'; data:unknown[]};
+const statuses = ['停用','启用','锁定'];
+export function canManageUsers(permissions:string[]) {
+  return ['create','edit','delete','resetPassword'].some(action=>permissions.includes('users:'+action));
 }
 
-const mockUsers: User[] = [
-  {
-    id: 1,
-    username: 'zhangsan',
-    realName: '张三',
-    phone: '13800138000',
-    email: 'zhangsan@example.com',
-    deptName: '采购部',
-    roleName: '采购员',
-    status: 'active',
-  },
-  {
-    id: 2,
-    username: 'lisi',
-    realName: '李四',
-    phone: '13900139000',
-    email: 'lisi@example.com',
-    deptName: '销售部',
-    roleName: '销售员',
-    status: 'active',
-  },
-  {
-    id: 3,
-    username: 'wangwu',
-    realName: '王五',
-    phone: '13700137000',
-    email: 'wangwu@example.com',
-    deptName: '仓储部',
-    roleName: '仓管员',
-    status: 'disabled',
-  },
-  {
-    id: 4,
-    username: 'zhaoliu',
-    realName: '赵六',
-    phone: '13600136000',
-    email: 'zhaoliu@example.com',
-    deptName: '采购部',
-    roleName: '采购经理',
-    status: 'active',
-  },
-  {
-    id: 5,
-    username: 'sunqi',
-    realName: '孙七',
-    phone: '13500135000',
-    email: 'sunqi@example.com',
-    deptName: '销售部',
-    roleName: '销售经理',
-    status: 'locked',
-  },
-];
-
-export default function UserManagement() {
-  const { notify } = useFeedback();
-  const [selectedRows, setSelectedRows] = useState<number[]>([]);
-  const [showDialog, setShowDialog] = useState(false);
-  const [showRoleDialog, setShowRoleDialog] = useState(false);
-  const [dialogMode, setDialogMode] = useState<'add' | 'edit'>('add');
-  const [formData, setFormData] = useState({
-    username: '',
-    realName: '',
-    phone: '',
-    email: '',
-    password: '',
-    deptId: '',
-    roleId: '',
-    remark: '',
-  });
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'active':
-        return 'text-[#10b981] bg-[#10b981]/10';
-      case 'disabled':
-        return 'text-muted-foreground bg-muted';
-      case 'locked':
-        return 'text-destructive bg-destructive/10';
-      default:
-        return 'text-foreground bg-muted';
+export default function UserManagement({ownerKey,permissions,supplierId}: {ownerKey:string;permissions:string[];supplierId?:number}) {
+  const {notify}=useFeedback(), client=useQueryClient(), file=useRef<HTMLInputElement>(null);
+  const [search,setSearch]=useState(''),[supplier,setSupplier]=useState('');
+  const [selected,setSelected]=useState<number[]>([]),[action,setAction]=useState<Action|null>(null);
+  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  const allowed=canManageUsers(permissions), can=(op:string)=>permissions.includes('users:'+op);
+  const key=['users',ownerKey];
+  const users=useQuery({queryKey:key,enabled:allowed,queryFn:async()=>(await requestJson<User[]>('/users')).data});
+  const suppliers=useQuery({queryKey:['user-suppliers',ownerKey],enabled:allowed,queryFn:async()=>(await requestJson<Supplier[]>('/users/suppliers')).data});
+  const roles=useQuery({queryKey:['assignable-user-roles',ownerKey],enabled:(action?.kind==='create'||action?.kind==='edit')&&can('assignRole'),
+    queryFn:async({signal})=>(await requestJson<{id:string;name:string}[]>('/users/roles',{signal})).data});
+  const visible=(users.data??[]).filter(u=>(!supplierId||u.supplierId===supplierId)&&(!supplier||String(u.supplierId)===supplier)&&[u.username,u.realName,u.phone,u.supplierName].some(v=>v?.includes(search.trim())));
+  const chosen=visible.filter(u=>selected.includes(u.id));
+  const editing=action?.kind==='edit'?action.user:undefined;
+  function open(next:Action){setError('');setAction(next)}
+  function exportUsers(){
+    const records=visible.map(({username,realName,phone,email,remark,status,supplierId})=>({username,profile:{realName,phone,email,remark,status,supplierId}}));
+    const url=URL.createObjectURL(new Blob([JSON.stringify(records,null,2)],{type:'application/json'}));
+    const link=document.createElement('a');link.href=url;link.download='用户资料.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  async function save(e:FormEvent<HTMLFormElement>){
+    e.preventDefault();if(!action||busy)return;
+    const data=new FormData(e.currentTarget),value=(k:string)=>String(data.get(k)??'').trim();
+    const password=String(data.get('password')??'');
+    if(action.kind==='create'&&password!==String(data.get('confirmPassword')??'')){
+      setError('两次输入的密码不一致，请重新确认。');
+      return;
     }
-  };
-
-  const getStatusText = (status: string) => {
-    switch (status) {
-      case 'active':
-        return '启用';
-      case 'disabled':
-        return '禁用';
-      case 'locked':
-        return '锁定';
-      default:
-        return status;
-    }
-  };
-
-  const handleSelectAll = () => {
-    if (selectedRows.length === mockUsers.length) {
-      setSelectedRows([]);
-    } else {
-      setSelectedRows(mockUsers.map((u) => u.id));
-    }
-  };
-
-  const handleSelectRow = (id: number) => {
-    if (selectedRows.includes(id)) {
-      setSelectedRows(selectedRows.filter((rowId) => rowId !== id));
-    } else {
-      setSelectedRows([...selectedRows, id]);
-    }
-  };
-
-  const handleOpenDialog = (mode: 'add' | 'edit') => {
-    setDialogMode(mode);
-    if (mode === 'edit' && selectedRows.length === 1) {
-      const user = mockUsers.find((u) => u.id === selectedRows[0]);
-      if (user) {
-        setFormData({
-          username: user.username,
-          realName: user.realName,
-          phone: user.phone,
-          email: user.email,
-          password: '',
-          deptId: '',
-          roleId: '',
-          remark: '',
-        });
+    let path='/users',method='POST',body:unknown;
+    switch(action.kind){
+      case 'create':
+      case 'edit': {
+        const profile={realName:value('realName'),phone:value('phone'),email:value('email'),remark:value('remark'),supplierId:Number(value('supplier')),status:Number(value('status'))};
+        if(action.kind==='edit'){const roleId=value('roleId');path+='/'+action.user.id;method='PUT';body={...profile,...(roleId?{roleId}:{})}}
+        else {
+          const roleId=value('roleId');
+          if(can('assignRole')&&!roleId){setError('请选择角色。');return;}
+          body={username:value('username'),password,profile,...(roleId?{roleId}:{})};
+        }
+        break;
       }
-    } else {
-      setFormData({
-        username: '',
-        realName: '',
-        phone: '',
-        email: '',
-        password: '',
-        deptId: '',
-        roleId: '',
-        remark: '',
-      });
+      case 'password':path+='/'+action.user.id+'/password';method='PUT';body={password};break;
+      case 'delete':method='DELETE';body={ids:action.users.map(u=>u.id)};break;
+      case 'import':path+='/import';body={users:action.data.map(record=>({...record as object,password}))};break;
     }
-    setShowDialog(true);
-  };
-
-  return (
-    <div className="space-y-4">
-      {/* Search Form */}
-      <div className="p-5 border border-border rounded-lg bg-background">
-        <div className="grid grid-cols-3 gap-4 mb-4">
-          <div>
-            <label className="block text-sm mb-2">用户名</label>
-            <input
-              type="text"
-              placeholder="请输入用户名"
-              className="w-full px-3 py-2 border border-border rounded-lg bg-input-background focus:outline-none focus:ring-2 focus:ring-ring"
-            />
-          </div>
-          <div>
-            <label className="block text-sm mb-2">真实姓名</label>
-            <input
-              type="text"
-              placeholder="请输入真实姓名"
-              className="w-full px-3 py-2 border border-border rounded-lg bg-input-background focus:outline-none focus:ring-2 focus:ring-ring"
-            />
-          </div>
-          <div>
-            <label className="block text-sm mb-2">手机号</label>
-            <input
-              type="text"
-              placeholder="请输入手机号"
-              className="w-full px-3 py-2 border border-border rounded-lg bg-input-background focus:outline-none focus:ring-2 focus:ring-ring"
-            />
-          </div>
-          <div>
-            <label className="block text-sm mb-2">部门</label>
-            <select className="w-full px-3 py-2 border border-border rounded-lg bg-input-background focus:outline-none focus:ring-2 focus:ring-ring">
-              <option value="">全部</option>
-              <option value="1">采购部</option>
-              <option value="2">销售部</option>
-              <option value="3">仓储部</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-sm mb-2">状态</label>
-            <select className="w-full px-3 py-2 border border-border rounded-lg bg-input-background focus:outline-none focus:ring-2 focus:ring-ring">
-              <option value="">全部</option>
-              <option value="active">启用</option>
-              <option value="disabled">禁用</option>
-              <option value="locked">锁定</option>
-            </select>
-          </div>
-        </div>
-        <div className="flex gap-3">
-          <button className="px-6 py-2 bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity flex items-center gap-2">
-            <Search className="size-4" />
-            查询
-          </button>
-          <button className="px-6 py-2 border border-border rounded-lg hover:bg-accent transition-colors">
-            重置
-          </button>
-        </div>
-      </div>
-
-      {/* Action Bar */}
-      <div className="p-4 border border-border rounded-lg bg-background">
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            onClick={() => handleOpenDialog('add')}
-            className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity flex items-center gap-2"
-          >
-            <Plus className="size-4" />
-            新增
-          </button>
-          <button
-            disabled={selectedRows.length !== 1}
-            onClick={() => handleOpenDialog('edit')}
-            className="px-4 py-2 bg-background border border-border rounded-lg hover:bg-accent transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Edit className="size-4" />
-            修改
-          </button>
-          <button
-            disabled={selectedRows.length === 0}
-            className="px-4 py-2 bg-background border border-border rounded-lg hover:bg-accent transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Trash2 className="size-4" />
-            删除
-          </button>
-          <button
-            disabled={selectedRows.length !== 1}
-            className="px-4 py-2 bg-background border border-border rounded-lg hover:bg-accent transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Key className="size-4" />
-            重置密码
-          </button>
-          <button
-            disabled={selectedRows.length !== 1}
-            onClick={() => setShowRoleDialog(true)}
-            className="px-4 py-2 bg-background border border-border rounded-lg hover:bg-accent transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <UserCheck className="size-4" />
-            分配角色
-          </button>
-          <button className="px-4 py-2 bg-background border border-border rounded-lg hover:bg-accent transition-colors flex items-center gap-2">
-            <Upload className="size-4" />
-            导入
-          </button>
-          <button className="px-4 py-2 bg-background border border-border rounded-lg hover:bg-accent transition-colors flex items-center gap-2">
-            <Download className="size-4" />
-            导出
-          </button>
-        </div>
-      </div>
-
-      {/* Data Table */}
-      <div className="border border-border rounded-lg bg-background overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b border-border bg-muted/30">
-                <th className="px-4 py-3 text-left">
-                  <input
-                    type="checkbox"
-                    checked={selectedRows.length === mockUsers.length}
-                    onChange={handleSelectAll}
-                    className="size-4 rounded border-border"
-                  />
-                </th>
-                <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
-                  用户名
-                </th>
-                <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
-                  真实姓名
-                </th>
-                <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
-                  手机号
-                </th>
-                <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
-                  邮箱
-                </th>
-                <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
-                  部门
-                </th>
-                <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
-                  角色
-                </th>
-                <th className="px-4 py-3 text-center text-sm font-medium text-muted-foreground">
-                  状态
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {mockUsers.map((user) => (
-                <tr key={user.id} className="hover:bg-accent/50 transition-colors">
-                  <td className="px-4 py-3">
-                    <input
-                      type="checkbox"
-                      checked={selectedRows.includes(user.id)}
-                      onChange={() => handleSelectRow(user.id)}
-                      className="size-4 rounded border-border"
-                    />
-                  </td>
-                  <td className="px-4 py-3 font-mono text-sm">{user.username}</td>
-                  <td className="px-4 py-3 font-medium">{user.realName}</td>
-                  <td className="px-4 py-3 text-sm">{user.phone}</td>
-                  <td className="px-4 py-3 text-sm">{user.email}</td>
-                  <td className="px-4 py-3 text-sm">{user.deptName}</td>
-                  <td className="px-4 py-3 text-sm">{user.roleName}</td>
-                  <td className="px-4 py-3">
-                    <div className="flex justify-center">
-                      <span className={`px-2 py-1 rounded text-xs ${getStatusColor(user.status)}`}>
-                        {getStatusText(user.status)}
-                      </span>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="px-6 py-4 border-t border-border flex items-center justify-between">
-          <div className="text-sm text-muted-foreground">每页25条 · 共{mockUsers.length}条</div>
-          <div className="flex items-center gap-2">
-            <button className="px-3 py-1 border border-border rounded hover:bg-accent transition-colors text-sm">
-              首页
-            </button>
-            <button className="px-3 py-1 border border-border rounded hover:bg-accent transition-colors text-sm">
-              上一页
-            </button>
-            <button className="px-3 py-1 bg-primary text-primary-foreground rounded text-sm">1</button>
-            <button className="px-3 py-1 border border-border rounded hover:bg-accent transition-colors text-sm">
-              下一页
-            </button>
-            <button className="px-3 py-1 border border-border rounded hover:bg-accent transition-colors text-sm">
-              末页
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Add/Edit User Dialog */}
-      {showDialog && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-background rounded-lg shadow-lg w-full max-w-2xl max-h-[90vh] overflow-y-auto">
-            <div className="px-6 py-4 border-b border-border flex items-center justify-between sticky top-0 bg-background z-10">
-              <h3 className="font-semibold">{dialogMode === 'add' ? '新增用户' : '编辑用户'}</h3>
-              <button
-                onClick={() => setShowDialog(false)}
-                className="p-1 hover:bg-accent rounded transition-colors"
-              >
-                <XCircle className="size-5" />
-              </button>
-            </div>
-
-            <div className="p-6 space-y-6">
-              {/* Basic Info */}
-              <div className="border border-border rounded-lg p-4">
-                <h4 className="font-medium mb-4">基本信息</h4>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm mb-2">
-                      用户名 <span className="text-destructive">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="请输入用户名"
-                      value={formData.username}
-                      onChange={(e) => setFormData({ ...formData, username: e.target.value })}
-                      className="w-full px-3 py-2 border border-border rounded-lg bg-input-background focus:outline-none focus:ring-2 focus:ring-ring"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm mb-2">
-                      真实姓名 <span className="text-destructive">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="请输入真实姓名"
-                      value={formData.realName}
-                      onChange={(e) => setFormData({ ...formData, realName: e.target.value })}
-                      className="w-full px-3 py-2 border border-border rounded-lg bg-input-background focus:outline-none focus:ring-2 focus:ring-ring"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm mb-2">
-                      手机号 <span className="text-destructive">*</span>
-                    </label>
-                    <input
-                      type="tel"
-                      placeholder="请输入手机号"
-                      value={formData.phone}
-                      onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                      className="w-full px-3 py-2 border border-border rounded-lg bg-input-background focus:outline-none focus:ring-2 focus:ring-ring"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm mb-2">邮箱</label>
-                    <input
-                      type="email"
-                      placeholder="请输入邮箱"
-                      value={formData.email}
-                      onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                      className="w-full px-3 py-2 border border-border rounded-lg bg-input-background focus:outline-none focus:ring-2 focus:ring-ring"
-                    />
-                  </div>
-                  {dialogMode === 'add' && (
-                    <div className="col-span-2">
-                      <label className="block text-sm mb-2">
-                        密码 <span className="text-destructive">*</span>
-                      </label>
-                      <input
-                        type="password"
-                        placeholder="请输入密码"
-                        value={formData.password}
-                        onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                        className="w-full px-3 py-2 border border-border rounded-lg bg-input-background focus:outline-none focus:ring-2 focus:ring-ring"
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Organization Info */}
-              <div className="border border-border rounded-lg p-4">
-                <h4 className="font-medium mb-4">组织信息</h4>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm mb-2">
-                      部门 <span className="text-destructive">*</span>
-                    </label>
-                    <select
-                      value={formData.deptId}
-                      onChange={(e) => setFormData({ ...formData, deptId: e.target.value })}
-                      className="w-full px-3 py-2 border border-border rounded-lg bg-input-background focus:outline-none focus:ring-2 focus:ring-ring"
-                    >
-                      <option value="">请选择部门</option>
-                      <option value="1">采购部</option>
-                      <option value="2">销售部</option>
-                      <option value="3">仓储部</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-sm mb-2">
-                      角色 <span className="text-destructive">*</span>
-                    </label>
-                    <select
-                      value={formData.roleId}
-                      onChange={(e) => setFormData({ ...formData, roleId: e.target.value })}
-                      className="w-full px-3 py-2 border border-border rounded-lg bg-input-background focus:outline-none focus:ring-2 focus:ring-ring"
-                    >
-                      <option value="">请选择角色</option>
-                      <option value="1">采购员</option>
-                      <option value="2">销售员</option>
-                      <option value="3">仓管员</option>
-                      <option value="4">采购经理</option>
-                      <option value="5">销售经理</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              {/* Remark */}
-              <div className="border border-border rounded-lg p-4">
-                <h4 className="font-medium mb-4">备注</h4>
-                <textarea
-                  rows={3}
-                  placeholder="请输入备注信息..."
-                  value={formData.remark}
-                  onChange={(e) => setFormData({ ...formData, remark: e.target.value })}
-                  className="w-full px-3 py-2 border border-border rounded-lg bg-input-background focus:outline-none focus:ring-2 focus:ring-ring resize-none"
-                ></textarea>
-              </div>
-            </div>
-
-            <div className="px-6 py-4 border-t border-border flex items-center justify-end gap-3 sticky bottom-0 bg-background">
-              <button
-                onClick={() => setShowDialog(false)}
-                className="px-6 py-2 border border-border rounded-lg hover:bg-accent transition-colors"
-              >
-                取消
-              </button>
-              <button
-                onClick={() => {
-                  console.log('保存用户:', formData);
-                  notify.error('用户保存接口尚未接入，未保存变更');
-                }}
-                className="px-6 py-2 bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity"
-              >
-                确认保存
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Role Assignment Dialog */}
-      {showRoleDialog && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-background rounded-lg shadow-lg w-full max-w-md">
-            <div className="px-6 py-4 border-b border-border flex items-center justify-between">
-              <h3 className="font-semibold">分配角色</h3>
-              <button
-                onClick={() => setShowRoleDialog(false)}
-                className="p-1 hover:bg-accent rounded transition-colors"
-              >
-                <XCircle className="size-5" />
-              </button>
-            </div>
-
-            <div className="p-6 space-y-4">
-              <div>
-                <label className="block text-sm mb-2 text-muted-foreground">
-                  当前用户: <span className="text-foreground font-medium">张三</span>
-                </label>
-              </div>
-              <div>
-                <label className="block text-sm mb-2">
-                  选择角色 <span className="text-destructive">*</span>
-                </label>
-                <div className="space-y-2 border border-border rounded-lg p-3 max-h-60 overflow-y-auto">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input type="checkbox" className="size-4 rounded border-border" />
-                    <span className="text-sm">采购员</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input type="checkbox" className="size-4 rounded border-border" />
-                    <span className="text-sm">销售员</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input type="checkbox" className="size-4 rounded border-border" />
-                    <span className="text-sm">仓管员</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input type="checkbox" className="size-4 rounded border-border" />
-                    <span className="text-sm">采购经理</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input type="checkbox" className="size-4 rounded border-border" />
-                    <span className="text-sm">销售经理</span>
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            <div className="px-6 py-4 border-t border-border flex items-center justify-end gap-3">
-              <button
-                onClick={() => setShowRoleDialog(false)}
-                className="px-6 py-2 border border-border rounded-lg hover:bg-accent transition-colors"
-              >
-                取消
-              </button>
-              <button
-                onClick={() => {
-                  notify.error('角色分配接口尚未接入，未保存变更');
-                }}
-                className="px-6 py-2 bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity"
-              >
-                确认分配
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+    setBusy(true);setError('');
+    try{
+      await requestJson(path,{method,body:JSON.stringify(body)});
+      await client.invalidateQueries({queryKey:key});setSelected([]);setAction(null);notify('操作成功');
+    }catch(err){setError(err instanceof Error?err.message:'操作失败，请重试')}finally{setBusy(false)}
+  }
+  if(!allowed)return <p>无用户管理权限。</p>;
+  const title=action?{create:'新增用户',edit:'编辑用户',password:'重置密码',delete:'删除用户',import:'导入用户'}[action.kind]:'';
+  return <section className="space-y-4">
+    <div className="flex flex-wrap gap-3">
+      <Input className="max-w-sm" aria-label="搜索用户" placeholder="用户名、姓名、手机号或供应商" value={search} onChange={e=>{setSearch(e.target.value);setSelected([])}}/>
+      {!supplierId&&<select aria-label="筛选所属供应商" value={supplier} onChange={e=>{setSupplier(e.target.value);setSelected([])}}><option value="">全部供应商</option><option value="null">未关联供应商</option>{suppliers.data?.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select>}
+      <Button variant="outline" onClick={()=>{setSearch('');setSupplier('');setSelected([])}}>重置筛选</Button>
     </div>
-  );
+    <div className="flex flex-wrap items-center gap-2">
+      {can('create')&&<Button onClick={()=>open({kind:'create'})}>新增用户</Button>}
+      {can('delete')&&<Button variant="outline" disabled={!chosen.length} onClick={()=>open({kind:'delete',users:chosen})}>批量删除</Button>}
+      {can('resetPassword')&&<Button variant="outline" disabled={chosen.length!==1} onClick={()=>{const user=chosen[0];if(user)open({kind:'password',user})}}>重置密码</Button>}
+      {can('create')&&!supplierId&&<Button variant="outline" onClick={()=>file.current?.click()}>导入 JSON</Button>}
+      <input ref={file} hidden type="file" accept=".json" onChange={async e=>{
+        const f=e.target.files?.[0];e.target.value='';if(!f)return;
+        try{const data=JSON.parse(await f.text());if(!Array.isArray(data)||!data.length||data.length>500||data.some(r=>!r?.username||!r?.profile?.supplierId))throw Error();open({kind:'import',data})}
+        catch{notify('请使用导出的 JSON 格式，提供所属供应商，每次导入 1 至 500 个新账号。')}
+      }}/>
+      <Button variant="outline" onClick={exportUsers}>导出 JSON</Button><small>已选 {chosen.length} 人</small>
+    </div>
+    {(users.isError||suppliers.isError)&&<p role="alert">{users.error?.message||suppliers.error?.message}</p>}
+    <div className="overflow-auto rounded-lg border"><table className="w-full text-sm"><thead><tr>
+      <th><input type="checkbox" aria-label="全选查询结果" checked={!!visible.length&&chosen.length===visible.length} onChange={e=>setSelected(e.target.checked?visible.map(u=>u.id):[])}/></th>
+      {['MCP 用户 ID','用户名','姓名','手机号','邮箱','所属供应商','状态','操作'].map(t=><th className="p-3 text-left" key={t}>{t}</th>)}</tr></thead>
+      <tbody>{visible.map(u=><tr className="border-t" key={u.id}><td className="p-2"><input type="checkbox" aria-label={'选择 '+u.username} checked={selected.includes(u.id)} onChange={e=>setSelected(e.target.checked?[...selected,u.id]:selected.filter(id=>id!==u.id))}/></td>
+        <td className="whitespace-nowrap p-3">{u.id}</td>
+        {[u.username,u.realName,u.phone,u.email,u.supplierName||'未关联供应商',statuses[u.status]||'未知'].map((v,i)=><td key={i} className="p-3">{v||'—'}</td>)}
+        <td className="space-x-2">{can('edit')&&<Button variant="outline" onClick={()=>open({kind:'edit',user:u})}>编辑</Button>}{can('delete')&&<Button variant="outline" onClick={()=>open({kind:'delete',users:[u]})}>删除</Button>}</td>
+      </tr>)}</tbody></table>{users.isPending?<p className="p-4">正在加载用户…</p>:users.isSuccess&&!visible.length&&<p className="p-4">暂无符合条件的用户</p>}</div>
+    {action&&<Dialog open onOpenChange={o=>{if(!o&&!busy)setAction(null)}}><DialogContent><DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>
+      {action.kind==='delete'?'确认删除以下账号？同一供应商的其他用户将保留。':action.kind==='import'?'将创建 '+action.data.length+' 个账号。请为本批账号设置初始密码。':action.kind==='password'?'设置 '+action.user.username+' 的新密码。':'填写用户信息及所属供应商。'}
+    </DialogDescription></DialogHeader><form onSubmit={save} className="space-y-3">
+      {(action.kind==='edit'||action.kind==='create')&&<>
+        <label className="block">用户名<Input name="username" required readOnly={!!editing} maxLength={50} defaultValue={editing?.username}/></label>
+        <label className="block">姓名<Input name="realName" required maxLength={50} defaultValue={editing?.realName}/></label>
+        <label className="block">手机号<Input name="phone" required pattern="1[3-9][0-9]{9}" title="请输入 11 位手机号" maxLength={11} defaultValue={editing?.phone??''}/></label>
+        <label className="block">邮箱<Input type="email" name="email" maxLength={120} defaultValue={editing?.email??''}/></label>
+        <label className="block">所属供应商<select className="block w-full rounded border p-2" name="supplier" required defaultValue={editing?.supplierId??supplierId??supplier}><option value="">请选择</option>{suppliers.data?.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+        {can('assignRole')&&<label className="block">角色
+          <select name="roleId" required={action.kind==='create'} className="block w-full rounded border p-2" disabled={roles.isPending||roles.isError}>
+            <option value="">{roles.isPending?'正在读取角色…':action.kind==='edit'?'保留现有角色':'请选择角色'}</option>
+            {roles.data?.map(role=><option key={role.id} value={role.id}>{role.name}</option>)}
+          </select>
+        </label>}
+        {roles.isError&&<p role="alert">角色读取失败：{roles.error.message} <Button type="button" variant="outline" onClick={()=>void roles.refetch()}>重试</Button></p>}
+        <label className="block">备注<Input name="remark" maxLength={500} defaultValue={editing?.remark??''}/></label>
+        <label className="block">状态<select className="block w-full rounded border p-2" name="status" defaultValue={editing?.status??1}>{statuses.map((s,i)=><option key={s} value={i}>{s}</option>)}</select></label>
+      </>}
+      {['password','create','import'].includes(action.kind)&&<label className="block">{action.kind==='password'?'新密码':'初始密码'}<Input type="password" name="password" required minLength={8} maxLength={128} autoComplete="new-password" placeholder="至少 8 位"/></label>}
+      {action.kind==='create'&&<label className="block">确认密码<Input type="password" name="confirmPassword" required minLength={8} maxLength={128} autoComplete="new-password"/></label>}
+      {action.kind==='delete'&&<p>{action.users.map(u=>u.username).join('、')}</p>}
+      {error&&<p role="alert" className="text-destructive">{error}</p>}
+      <div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={busy} onClick={()=>setAction(null)}>取消</Button><Button disabled={busy} type="submit">{busy?'处理中…':action.kind==='delete'?'确认删除':'确认保存'}</Button></div>
+    </form></DialogContent></Dialog>}
+  </section>;
 }

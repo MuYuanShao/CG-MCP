@@ -16,9 +16,13 @@ class AuthFilterTest {
   void rejectsTokenFromDifferentTenant() throws Exception {
     AuthTokenService tokenService = new AuthTokenService("secret", 3600, 604800);
     AuthContext authContext = new AuthContext();
-    AuthFilter filter = new AuthFilter(tokenService, authContext, new TenantContext(2L), new ObjectMapper());
+    AuthRepository accounts = org.mockito.Mockito.mock(AuthRepository.class);
+    var account = new UserAccount(1L, 1L, "root", "hash", "root", "admin", 0);
+    org.mockito.Mockito.when(accounts.findActiveUser(1L, "root")).thenReturn(java.util.Optional.of(account));
+    AuthFilter filter = new AuthFilter(tokenService, authContext, new TenantContext(2L), new ObjectMapper(), accounts);
     MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/refunds");
-    request.addHeader("Authorization", "Bearer " + tokenService.issue(1L, "root", "admin", Set.of("refunds:create")));
+    request.addHeader("Authorization", "Bearer " + tokenService.bindAccount(
+        tokenService.issue(1L, "root", "admin", Set.of("refunds:create")), account));
     MockHttpServletResponse response = new MockHttpServletResponse();
 
     filter.doFilter(request, response, new MockFilterChain());

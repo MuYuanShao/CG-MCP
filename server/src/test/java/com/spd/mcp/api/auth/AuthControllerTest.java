@@ -3,6 +3,7 @@ package com.spd.mcp.api.auth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.spd.mcp.api.common.ApiResponse;
@@ -28,7 +29,7 @@ class AuthControllerTest {
     AuthController controller = controller();
     LoginRequest request = new LoginRequest("root", "password");
     when(authService.login(request))
-        .thenReturn(new AuthSession(new LoginResponse("access-token", "root", "admin", Set.of("refunds:create")), "refresh-token"));
+        .thenReturn(new AuthSession(new LoginResponse("access-token", "root", "admin", Set.of("refunds:create"), "1"), "refresh-token"));
     MockHttpServletResponse response = new MockHttpServletResponse();
 
     ApiResponse<LoginResponse> result = controller.login(request, response);
@@ -44,32 +45,32 @@ class AuthControllerTest {
   @Test
   void refreshPrefersCookieTokenAndRotatesCookie() {
     AuthController controller = controller();
-    when(authService.refresh("cookie-refresh"))
-        .thenReturn(new AuthSession(new LoginResponse("new-access-token", "root", "admin", Set.of()), "new-refresh-token"));
+    when(authService.refresh("cookie-refresh", "1"))
+        .thenReturn(new AuthSession(new LoginResponse("new-access-token", "root", "admin", Set.of(), "1"), "new-refresh-token"));
     MockHttpServletRequest request = new MockHttpServletRequest();
     request.setCookies(new Cookie("root", "cookie-refresh"));
     MockHttpServletResponse response = new MockHttpServletResponse();
 
-    ApiResponse<LoginResponse> result = controller.refresh(new RefreshRequest("body-refresh"), request, response);
+    ApiResponse<LoginResponse> result = controller.refresh(new RefreshRequest("body-refresh", "1"), request, response);
 
     assertThat(result.data().token()).isEqualTo("new-access-token");
     assertThat(response.getHeader(HttpHeaders.SET_COOKIE)).contains("root=new-refresh-token");
-    verify(authService).refresh("cookie-refresh");
+    verify(authService).refresh("cookie-refresh", "1");
   }
 
   @Test
   void refreshFallsBackToBodyTokenWhenCookieIsMissing() {
     AuthController controller = controller();
-    when(authService.refresh("body-refresh"))
-        .thenReturn(new AuthSession(new LoginResponse("new-access-token", "root", "admin", Set.of()), "new-refresh-token"));
+    when(authService.refresh("body-refresh", null))
+        .thenReturn(new AuthSession(new LoginResponse("new-access-token", "root", "admin", Set.of(), "1"), "new-refresh-token"));
     MockHttpServletRequest request = new MockHttpServletRequest();
     MockHttpServletResponse response = new MockHttpServletResponse();
 
-    ApiResponse<LoginResponse> result = controller.refresh(new RefreshRequest("body-refresh"), request, response);
+    ApiResponse<LoginResponse> result = controller.refresh(new RefreshRequest("body-refresh", null), request, response);
 
     assertThat(result.data().token()).isEqualTo("new-access-token");
     assertThat(response.getHeader(HttpHeaders.SET_COOKIE)).contains("root=new-refresh-token");
-    verify(authService).refresh("body-refresh");
+    verify(authService).refresh("body-refresh", null);
   }
 
   @Test
@@ -82,11 +83,24 @@ class AuthControllerTest {
   }
 
   @Test
+  void refreshWithoutAccountBindingDoesNotConsumeBrowserCookie() {
+    MockHttpServletRequest request = new MockHttpServletRequest();
+    request.setCookies(new Cookie("root", "cookie-refresh"));
+    MockHttpServletResponse response = new MockHttpServletResponse();
+
+    assertThatThrownBy(() -> controller().refresh(null, request, response))
+        .isInstanceOf(BusinessException.class)
+        .satisfies(exception -> assertThat(((BusinessException) exception).getCode()).isEqualTo("TOKEN_INVALID"));
+    assertThat(response.getHeader(HttpHeaders.SET_COOKIE)).isNull();
+    verifyNoInteractions(authService);
+  }
+
+  @Test
   void loginHonorsSecureSameSiteNoneCookieConfig() {
     AuthController controller = new AuthController(authService, authContext, "root", 604800L, true, "None");
     LoginRequest request = new LoginRequest("root", "password");
     when(authService.login(request))
-        .thenReturn(new AuthSession(new LoginResponse("access-token", "root", "admin", Set.of()), "refresh-token"));
+        .thenReturn(new AuthSession(new LoginResponse("access-token", "root", "admin", Set.of(), "1"), "refresh-token"));
     MockHttpServletResponse response = new MockHttpServletResponse();
 
     controller.login(request, response);

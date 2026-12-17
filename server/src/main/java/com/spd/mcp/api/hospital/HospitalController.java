@@ -17,28 +17,34 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/hospitals")
 public class HospitalController {
   private final HospitalService hospitalService;
+  private final com.spd.mcp.api.masterdata.MasterDataController master;
 
-  public HospitalController(HospitalService hospitalService) {
+  public HospitalController(HospitalService hospitalService,com.spd.mcp.api.masterdata.MasterDataController master) {
+    this.master=master;
     this.hospitalService = hospitalService;
   }
 
   @GetMapping
-  public ApiResponse<List<HospitalDto>> list() {
-    return ApiResponse.success(hospitalService.findAll());
+  public Object list() {
+    return master.hospitals();
   }
 
+  @com.spd.mcp.api.auth.RequirePermission("integration:manage")
   @PostMapping
-  public ApiResponse<HospitalDto> create(@Valid @RequestBody HospitalRequest request) {
-    return ApiResponse.success(hospitalService.create(request));
+  public Object create(@RequestBody com.fasterxml.jackson.databind.JsonNode request) {
+    return master.createHospital(request);
   }
 
+  @com.spd.mcp.api.auth.RequirePermission("integration:manage")
   @PutMapping("/{id}")
-  public ApiResponse<HospitalDto> update(@PathVariable long id, @Valid @RequestBody HospitalRequest request) {
-    return ApiResponse.success(hospitalService.update(id, request));
+  public Object update(@PathVariable long id, @RequestBody com.fasterxml.jackson.databind.JsonNode request) {
+    return master.updateHospital(id, request);
   }
 
+  @com.spd.mcp.api.auth.RequirePermission("integration:manage")
   @DeleteMapping
   public ApiResponse<Map<String, Object>> delete(@RequestBody Map<String, List<Long>> request) {
+    master.requireAdmin();
     List<Long> ids = request.getOrDefault("ids", List.of());
     hospitalService.delete(ids);
     return ApiResponse.success(Map.of("deleted", ids.size()));

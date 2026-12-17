@@ -34,7 +34,7 @@ class AuthServiceTest {
     AuthService service = service();
     String passwordHash = passwordHasher.hash("password");
     when(authRepository.findActiveUser(1L, "root"))
-        .thenReturn(Optional.of(new UserAccount(1L, 1L, "root", passwordHash, "root", "admin")));
+        .thenReturn(Optional.of(new UserAccount(1L, 1L, "root", passwordHash, "root", "admin", 0)));
     when(authRepository.findPermissions(1L, 1L)).thenReturn(Set.of("refunds:create", "purchaseOrders:confirm"));
     when(idGenerator.nextId("sys_user_session")).thenReturn(100L);
 
@@ -42,9 +42,10 @@ class AuthServiceTest {
     LoginResponse response = session.response();
 
     assertThat(response.token()).isNotBlank();
+    assertThat(response.accountId()).isEqualTo("1");
     assertThat(session.refreshToken()).isNotBlank();
     assertThat(response.permissions()).contains("refunds:create", "purchaseOrders:confirm");
-    verify(sessionRepository).create(eq(100L), eq(1L), eq(1L), any(), any());
+    verify(sessionRepository).create(eq(100L), eq(1L), eq(1L), eq(0L), any(), any());
   }
 
   @Test
@@ -52,11 +53,25 @@ class AuthServiceTest {
     AuthService service = service();
     String passwordHash = passwordHasher.hash("password");
     when(authRepository.findActiveUser(1L, "root"))
-        .thenReturn(Optional.of(new UserAccount(1L, 1L, "root", passwordHash, "root", "admin")));
+        .thenReturn(Optional.of(new UserAccount(1L, 1L, "root", passwordHash, "root", "admin", 0)));
 
     assertThatThrownBy(() -> service.login(new LoginRequest("root", "bad")))
         .isInstanceOf(BusinessException.class)
         .hasMessage("用户名或密码错误");
+  }
+
+  @Test
+  void refreshFromAnOlderAccountVersionCannotIssueNewCredentials() {
+    AuthService service = service();
+    when(sessionRepository.consumeActiveSession(1L, service.hashToken("previous-session"), "2"))
+        .thenReturn(Optional.of(new SessionRepository.RefreshSession(2L, 0)));
+    when(authRepository.findActiveUserById(1L, 2L))
+        .thenReturn(Optional.of(new UserAccount(2L, 1L, "member", "hash", "Member", "supplier_member", 1)));
+
+    assertThatThrownBy(() -> service.refresh("previous-session", "2"))
+        .isInstanceOf(BusinessException.class)
+        .hasMessage("刷新凭证无效");
+    org.mockito.Mockito.verifyNoInteractions(idGenerator);
   }
 
   private AuthService service() {

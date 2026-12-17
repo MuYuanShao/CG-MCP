@@ -1,4 +1,5 @@
-﻿import { useState } from 'react';
+import { requestJson } from '../lib/api';
+﻿import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Search,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useFeedback } from './AppFeedback';
 import SpdDispatchDialog from './SpdDispatchDialog';
+import { Button } from './ui/button';
 import {
   createProduct,
   deleteProducts,
@@ -50,6 +52,8 @@ interface Product {
 }
 
 interface ZcCatalogItem {
+  hospPurcpric?: string | null;
+  prodentpName?: string | null;
   id: number;
   hospListId: string;
   mcsProdCode: string;
@@ -68,115 +72,9 @@ interface ZcCatalogItem {
   delventpName: string;
 }
 
-const mockZcCatalog: ZcCatalogItem[] = [
-  {
-    id: 1,
-    hospListId: 'HL20240001',
-    mcsProdCode: 'ZC001',
-    prodCode: '123456789012345678901234567',
-    itemname: '注射穿刺类耗材',
-    prodName: '一次性无菌注射器',
-    mcsMol: 'LB-5',
-    prodSpec: '5ml',
-    minpacuntName: '支',
-    aprvno: '国械注准20243210001',
-    regcert: '一次性使用无菌注射器注册证',
-    regcertExpy: '2029-12-31',
-    listAttrCode: '01',
-    listAttrName: '普通挂网',
-    pubonlnPric: '0.85',
-    delventpName: '浙江医疗器械有限公司',
-  },
-  {
-    id: 2,
-    hospListId: 'HL20240002',
-    mcsProdCode: 'ZC002',
-    prodCode: '223456789012345678901234567',
-    itemname: '防护类耗材',
-    prodName: '医用外科口罩',
-    mcsMol: 'KZ-01',
-    prodSpec: '一次性',
-    minpacuntName: '只',
-    aprvno: '国械注准20243210002',
-    regcert: '医用外科口罩注册证',
-    regcertExpy: '2028-08-31',
-    listAttrCode: '02',
-    listAttrName: '限价挂网',
-    pubonlnPric: '0.35',
-    delventpName: '浙江医疗器械有限公司',
-  },
-  {
-    id: 3,
-    hospListId: 'HL20240003',
-    mcsProdCode: 'ZC003',
-    prodCode: '323456789012345678901234567',
-    itemname: '输注类耗材',
-    prodName: '输液器',
-    mcsMol: 'SY-200',
-    prodSpec: '精密过滤',
-    minpacuntName: '套',
-    aprvno: '国械注准20243210003',
-    regcert: '一次性使用输液器注册证',
-    regcertExpy: '2030-03-31',
-    listAttrCode: '01',
-    listAttrName: '普通挂网',
-    pubonlnPric: '2.50',
-    delventpName: '上海医疗配送公司',
-  },
-  {
-    id: 4,
-    hospListId: 'HL20240004',
-    mcsProdCode: 'ZC004',
-    prodCode: '423456789012345678901234567',
-    itemname: '敷料类耗材',
-    prodName: '医用纱布',
-    mcsMol: 'SB-10',
-    prodSpec: '10cm×10cm',
-    minpacuntName: '包',
-    aprvno: '豫械注准20243210004',
-    regcert: '医用脱脂纱布注册证',
-    regcertExpy: '2027-06-30',
-    listAttrCode: '03',
-    listAttrName: '备案目录',
-    pubonlnPric: '1.20',
-    delventpName: '浙江医疗器械有限公司',
-  },
-  {
-    id: 5,
-    hospListId: 'HL20240005',
-    mcsProdCode: 'ZC005',
-    prodCode: '523456789012345678901234567',
-    itemname: '防护类耗材',
-    prodName: '一次性手套',
-    mcsMol: 'ST-M',
-    prodSpec: 'M码',
-    minpacuntName: '副',
-    aprvno: '粤械注准20243210005',
-    regcert: '一次性使用医用手套注册证',
-    regcertExpy: '2028-10-31',
-    listAttrCode: '02',
-    listAttrName: '限价挂网',
-    pubonlnPric: '0.60',
-    delventpName: '上海医疗配送公司',
-  },
-];
-
 const defaultZcCatalogQuery = {
-  hospListId: '',
-  mcsProdCode: '',
-  prodCode: '',
-  itemname: '',
-  prodName: '',
-  mcsMol: '',
-  prodSpec: '',
-  minpacuntName: '',
-  aprvno: '',
-  regcert: '',
-  regcertExpy: '',
-  listAttrCode: '',
-  listAttrName: '',
-  pubonlnPric: '',
-  delventpName: '',
+  mcsProdCode: '', prodCode: '', prodName: '', mol: '', prodSpec: '',
+  aprvno: '', prodentpName: '', delvEntpName: '',
 };
 
 const mockProducts: Product[] = [
@@ -282,6 +180,8 @@ const mockProducts: Product[] = [
   },
 ];
 
+const PRODUCTS_PER_PAGE = 25;
+
 export default function ProductManagement({ canDispatch = false }: { canDispatch?: boolean }) {
   const queryClient = useQueryClient();
   const { notify, confirm } = useFeedback();
@@ -291,6 +191,8 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
   const [dialogMode, setDialogMode] = useState<'add' | 'edit'>('add');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [selectedRows, setSelectedRows] = useState<number[]>([]);
+  const [page, setPage] = useState(1);
+  const [zcPage, setZcPage] = useState(1);
   const [selectedZcCode, setSelectedZcCode] = useState<string>('');
   const [zcCatalogQuery, setZcCatalogQuery] = useState(defaultZcCatalogQuery);
   const [submittedZcQuery, setSubmittedZcQuery] = useState(defaultZcCatalogQuery);
@@ -315,28 +217,49 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
     queryFn: () => listProducts(),
   });
   const products = productsQuery.data?.records ?? [];
+  const totalPages = Math.max(1, Math.ceil(products.length / PRODUCTS_PER_PAGE));
+  const currentPage = Math.min(page, totalPages);
+  const firstVisiblePage = Math.max(1, Math.min(currentPage - 1, totalPages - 2));
+  const visiblePages = Array.from({ length: Math.min(3, totalPages) }, (_, index) => firstVisiblePage + index);
+  const pageProducts = products.slice((currentPage - 1) * PRODUCTS_PER_PAGE, currentPage * PRODUCTS_PER_PAGE);
+  const allOnPageSelected = pageProducts.length > 0 && pageProducts.every(product => selectedRows.includes(product.id));
+
+  useEffect(() => {
+    if (productsQuery.isSuccess && page !== currentPage) {
+      setPage(currentPage);
+      setSelectedRows([]);
+    }
+  }, [currentPage, page, productsQuery.isSuccess]);
+
+  function goToPage(nextPage: number) {
+    setPage(nextPage);
+    setSelectedRows([]);
+  }
   const categoriesQuery = useQuery({
     queryKey: categoryQueryKey,
     queryFn: listCategories,
   });
   const categories = categoriesQuery.data ?? [];
-  const filteredZcCatalog = mockZcCatalog.filter((item) =>
-    (!submittedZcQuery.hospListId || item.hospListId.includes(submittedZcQuery.hospListId)) &&
-    (!submittedZcQuery.mcsProdCode || item.mcsProdCode.includes(submittedZcQuery.mcsProdCode)) &&
-    (!submittedZcQuery.prodCode || item.prodCode.includes(submittedZcQuery.prodCode)) &&
-    (!submittedZcQuery.itemname || item.itemname.includes(submittedZcQuery.itemname)) &&
-    (!submittedZcQuery.prodName || item.prodName.includes(submittedZcQuery.prodName)) &&
-    (!submittedZcQuery.mcsMol || item.mcsMol.includes(submittedZcQuery.mcsMol)) &&
-    (!submittedZcQuery.prodSpec || item.prodSpec.includes(submittedZcQuery.prodSpec)) &&
-    (!submittedZcQuery.minpacuntName || item.minpacuntName.includes(submittedZcQuery.minpacuntName)) &&
-    (!submittedZcQuery.aprvno || item.aprvno.includes(submittedZcQuery.aprvno)) &&
-    (!submittedZcQuery.regcert || item.regcert.includes(submittedZcQuery.regcert)) &&
-    (!submittedZcQuery.regcertExpy || item.regcertExpy.includes(submittedZcQuery.regcertExpy)) &&
-    (!submittedZcQuery.listAttrCode || item.listAttrCode.includes(submittedZcQuery.listAttrCode)) &&
-    (!submittedZcQuery.listAttrName || item.listAttrName.includes(submittedZcQuery.listAttrName)) &&
-    (!submittedZcQuery.pubonlnPric || item.pubonlnPric.includes(submittedZcQuery.pubonlnPric)) &&
-    (!submittedZcQuery.delventpName || item.delventpName.includes(submittedZcQuery.delventpName))
-  );
+  const zcInstances = useQuery({
+    queryKey: ['hx-material-instances'],
+    enabled: showZcCatalogDialog,
+    queryFn: async ({ signal }) => (await requestJson<{ id: string; name: string }[]>(
+      '/integration/material-catalog/instances', { signal })).data,
+    retry: false,
+  });
+  const zcInstance = zcInstances.data?.[0];
+  const zcCatalog = useQuery({
+    queryKey: ['hx-material-catalog', zcInstance?.id, zcPage, submittedZcQuery],
+    enabled: showZcCatalogDialog && !!zcInstance,
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ current: String(zcPage), size: '20', ...submittedZcQuery });
+      return (await requestJson<{ total: number; records: ZcCatalogItem[] }>(
+        `/integration/instances/${encodeURIComponent(zcInstance!.id)}/material-catalog?${params}`, { signal })).data;
+    },
+    retry: false,
+  });
+  const filteredZcCatalog = zcCatalog.data?.records ?? [];
+  const selectedZcItem = filteredZcCatalog.find(item => item.hospListId === selectedZcCode);
 
   const deleteProductsMutation = useMutation({
     mutationFn: deleteProducts,
@@ -475,11 +398,7 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
   };
 
   const handleSelectAll = () => {
-    if (selectedRows.length === products.length) {
-      setSelectedRows([]);
-    } else {
-      setSelectedRows(products.map((p) => p.id));
-    }
+    setSelectedRows(allOnPageSelected ? [] : pageProducts.map(product => product.id));
   };
 
   const handleSelectRow = (id: number) => {
@@ -658,7 +577,8 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
                 <th className="px-4 py-3 text-left">
                   <input
                     type="checkbox"
-                    checked={selectedRows.length === products.length && products.length > 0}
+                    aria-label="选择本页商品"
+                    checked={allOnPageSelected}
                     onChange={handleSelectAll}
                     className="size-4 rounded border-border"
                   />
@@ -678,7 +598,7 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {products.map((product) => (
+              {pageProducts.map((product) => (
                 <tr key={product.id} className="hover:bg-accent/50 transition-colors">
                   <td className="px-4 py-3">
                     <input
@@ -719,33 +639,26 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
             </tbody>
           </table>
         </div>
-        <div className="px-6 py-4 border-t border-border flex items-center justify-between">
-          <div className="text-sm text-muted-foreground">
-            每页25条 · 共{products.length}条
-          </div>
-          <div className="flex items-center gap-2">
-            <button className="px-3 py-1 border border-border rounded hover:bg-accent transition-colors text-sm">
-              首页
-            </button>
-            <button className="px-3 py-1 border border-border rounded hover:bg-accent transition-colors text-sm">
-              上一页
-            </button>
-            <button className="px-3 py-1 bg-primary text-primary-foreground rounded text-sm">
-              1
-            </button>
-            <button className="px-3 py-1 border border-border rounded hover:bg-accent transition-colors text-sm">
-              2
-            </button>
-            <button className="px-3 py-1 border border-border rounded hover:bg-accent transition-colors text-sm">
-              3
-            </button>
-            <button className="px-3 py-1 border border-border rounded hover:bg-accent transition-colors text-sm">
-              下一页
-            </button>
-            <button className="px-3 py-1 border border-border rounded hover:bg-accent transition-colors text-sm">
-              末页
-            </button>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-6 py-4 text-sm">
+          <span className="text-muted-foreground">每页 {PRODUCTS_PER_PAGE} 条 · 共 {products.length} 条</span>
+          <nav aria-label="商品目录分页" className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" disabled={currentPage <= 1} onClick={() => goToPage(1)}>首页</Button>
+            <Button variant="outline" disabled={currentPage <= 1} onClick={() => goToPage(currentPage - 1)}>上一页</Button>
+            {visiblePages.map(number => (
+              <Button
+                key={number}
+                variant={number === currentPage ? 'default' : 'outline'}
+                aria-label={`第 ${number} 页`}
+                aria-current={number === currentPage ? 'page' : undefined}
+                onClick={() => number !== currentPage && goToPage(number)}
+              >
+                {number}
+              </Button>
+            ))}
+            <span aria-live="polite">第 {currentPage} 页 / 共 {totalPages} 页</span>
+            <Button variant="outline" disabled={currentPage >= totalPages} onClick={() => goToPage(currentPage + 1)}>下一页</Button>
+            <Button variant="outline" disabled={currentPage >= totalPages} onClick={() => goToPage(totalPages)}>末页</Button>
+          </nav>
         </div>
       </div>
 
@@ -1065,10 +978,11 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
                         setFormData({ ...formData, zcLocalCode: e.target.value })
                       }
                     />
-                    <Search
-                      className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-primary cursor-pointer hover:text-primary/80"
-                      onClick={() => setShowZcCatalogDialog(true)}
-                    />
+                    <button type="button" aria-label="查询招采子目录"
+                      className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-2 text-primary hover:bg-accent"
+                      onClick={() => setShowZcCatalogDialog(true)}>
+                      <Search aria-hidden="true" className="size-4" />
+                    </button>
                   </div>
                 </div>
               </div>
@@ -1193,7 +1107,7 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
                 <h2 className="text-xl font-medium">招采子目录查询</h2>
                 <div className="flex gap-2">
                   <button
-                    onClick={() => setSubmittedZcQuery(zcCatalogQuery)}
+                    onClick={() => { setSelectedZcCode(''); setZcPage(1); setSubmittedZcQuery(zcCatalogQuery); if (zcPage === 1 && submittedZcQuery === zcCatalogQuery && zcInstance) void zcCatalog.refetch(); }}
                     className="px-4 py-1.5 bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity flex items-center gap-1.5 text-sm"
                   >
                     <Search className="size-3.5" />
@@ -1203,6 +1117,7 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
                     onClick={() => {
                       setZcCatalogQuery(defaultZcCatalogQuery);
                       setSubmittedZcQuery(defaultZcCatalogQuery);
+                  setZcPage(1);
                     }}
                     className="px-4 py-1.5 border border-border rounded-lg hover:bg-accent transition-colors text-sm"
                   >
@@ -1216,6 +1131,7 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
                   setSelectedZcCode('');
                   setZcCatalogQuery(defaultZcCatalogQuery);
                   setSubmittedZcQuery(defaultZcCatalogQuery);
+                  setZcPage(1);
                 }}
                 className="p-1 hover:bg-accent rounded transition-colors"
               >
@@ -1227,21 +1143,14 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
               {/* Filter */}
               <div className="grid grid-cols-2 gap-4">
                 {[
-                  { key: 'hospListId', label: '院内目录id', placeholder: '请输入院内目录id' },
                   { key: 'mcsProdCode', label: '本地编码', placeholder: '请输入本地编码' },
                   { key: 'prodCode', label: '耗材统一编号', placeholder: '请输入耗材统一编号' },
-                  { key: 'itemname', label: '项目名称', placeholder: '请输入项目名称' },
                   { key: 'prodName', label: '产品名称', placeholder: '请输入产品名称' },
-                  { key: 'mcsMol', label: '耗材型号', placeholder: '请输入耗材型号' },
+                  { key: 'mol', label: '耗材型号', placeholder: '请输入耗材型号' },
                   { key: 'prodSpec', label: '规格', placeholder: '请输入规格' },
-                  { key: 'minpacuntName', label: '最小包装单位名称', placeholder: '请输入最小包装单位名称' },
                   { key: 'aprvno', label: '注册证编号', placeholder: '请输入注册证编号' },
-                  { key: 'regcert', label: '注册证名称', placeholder: '请输入注册证名称' },
-                  { key: 'regcertExpy', label: '注册证有效期止', placeholder: '请输入注册证有效期止' },
-                  { key: 'listAttrCode', label: '目录属性代码', placeholder: '请输入目录属性代码' },
-                  { key: 'listAttrName', label: '目录属性名称', placeholder: '请输入目录属性名称' },
-                  { key: 'pubonlnPric', label: '挂网价格', placeholder: '请输入挂网价格' },
-                  { key: 'delventpName', label: '配送企业名称', placeholder: '请输入配送企业名称' },
+                  { key: 'prodentpName', label: '生产企业', placeholder: '请输入生产企业' },
+                  { key: 'delvEntpName', label: '配送企业', placeholder: '请输入配送企业' },
                 ].map((field) => (
                   <div key={field.key}>
                     <label className="block text-sm mb-2">{field.label}</label>
@@ -1306,6 +1215,7 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
                         <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
                           挂网价格
                         </th>
+                        <th className="px-4 py-3">院内采购单价</th>
                         <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
                           配送企业名称
                         </th>
@@ -1314,15 +1224,16 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
                     <tbody className="divide-y divide-border">
                       {filteredZcCatalog.map((item) => (
                           <tr
-                            key={item.id}
+                            key={item.hospListId}
                             className="hover:bg-accent/50 transition-colors"
                           >
                             <td className="px-4 py-3">
                               <input
                                 type="radio"
                                 name="zcCode"
-                                checked={selectedZcCode === item.mcsProdCode}
-                                onChange={() => setSelectedZcCode(item.mcsProdCode)}
+                                aria-label={`Select material ${item.mcsProdCode}`}
+                                checked={selectedZcCode === item.hospListId}
+                                onChange={() => setSelectedZcCode(item.hospListId)}
                                 className="size-4"
                               />
                             </td>
@@ -1339,13 +1250,14 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
                             <td className="px-4 py-3 text-sm whitespace-nowrap">{item.regcertExpy}</td>
                             <td className="px-4 py-3 text-sm whitespace-nowrap">{item.listAttrCode}</td>
                             <td className="px-4 py-3 text-sm whitespace-nowrap">{item.listAttrName}</td>
-                            <td className="px-4 py-3 text-sm whitespace-nowrap">{item.pubonlnPric}</td>
+                            <td className="px-4 py-3 text-sm whitespace-nowrap">{item.pubonlnPric ?? '—'}</td>
+                            <td className="px-4 py-3 text-sm whitespace-nowrap">{item.hospPurcpric ?? '—'}</td>
                             <td className="px-4 py-3 text-sm whitespace-nowrap">{item.delventpName}</td>
                           </tr>
                         ))}
-                      {filteredZcCatalog.length === 0 && (
+                      {zcCatalog.isSuccess && filteredZcCatalog.length === 0 && (
                         <tr>
-                          <td className="px-4 py-8 text-center text-sm text-muted-foreground" colSpan={16}>
+                          <td className="px-4 py-8 text-center text-sm text-muted-foreground" colSpan={17}>
                             暂无匹配数据
                           </td>
                         </tr>
@@ -1355,7 +1267,16 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
                 </div>
               </div>
               <div className="text-sm text-muted-foreground">
-                共 {filteredZcCatalog.length} 条
+                {(zcInstances.isFetching || zcCatalog.isFetching) && <p role="status">正在读取院内耗材目录…</p>}
+                {zcInstances.isError && <p role="alert">{zcInstances.error.message}</p>}
+                {zcInstances.isSuccess && !zcInstance && <p role="status">当前租户没有启用耗材查询的医院。</p>}
+                {zcInstance && <p>{zcInstance.name}</p>}
+                {zcCatalog.isError && <p role="alert">{zcCatalog.error.message}</p>}
+                {zcCatalog.data && <div className="flex items-center gap-3">
+                  <Button size="sm" variant="outline" disabled={zcPage <= 1 || zcCatalog.isFetching} onClick={() => { setSelectedZcCode(''); setZcPage(zcPage - 1); }}>上一页</Button>
+                  <span>第 {zcPage} 页 · 共 {zcCatalog.data.total} 条</span>
+                  <Button size="sm" variant="outline" disabled={zcPage * 20 >= zcCatalog.data.total || zcCatalog.isFetching} onClick={() => { setSelectedZcCode(''); setZcPage(zcPage + 1); }}>下一页</Button>
+                </div>}
               </div>
             </div>
 
@@ -1366,6 +1287,7 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
                   setSelectedZcCode('');
                   setZcCatalogQuery(defaultZcCatalogQuery);
                   setSubmittedZcQuery(defaultZcCatalogQuery);
+                  setZcPage(1);
                 }}
                 className="px-6 py-2 border border-border rounded-lg hover:bg-accent transition-colors"
               >
@@ -1373,15 +1295,27 @@ export default function ProductManagement({ canDispatch = false }: { canDispatch
               </button>
               <button
                 onClick={() => {
-                  if (selectedZcCode) {
-                    setFormData({ ...formData, zcLocalCode: selectedZcCode });
+                  if (selectedZcItem?.mcsProdCode) {
+                    const usable = (value: string | null | undefined, limit: number) =>
+                      value?.trim() && value.trim().length <= limit ? value.trim() : undefined;
+                    setFormData(previous => ({
+                      ...previous,
+                      zcLocalCode: selectedZcItem.mcsProdCode,
+                      name: usable(selectedZcItem.prodName, 200) ?? previous.name,
+                      spec: usable(selectedZcItem.prodSpec, 100) ?? previous.spec,
+                      model: usable(selectedZcItem.mcsMol, 100) ?? previous.model,
+                      registrationNo: usable(selectedZcItem.aprvno, 100) ?? previous.registrationNo,
+                      manufacturer: usable(selectedZcItem.prodentpName, 200) ?? previous.manufacturer,
+                      distributor: usable(selectedZcItem.delventpName, 200) ?? previous.distributor,
+                    }));
                     setShowZcCatalogDialog(false);
                     setSelectedZcCode('');
                     setZcCatalogQuery(defaultZcCatalogQuery);
                     setSubmittedZcQuery(defaultZcCatalogQuery);
+                  setZcPage(1);
                   }
                 }}
-                disabled={!selectedZcCode}
+                disabled={!selectedZcItem?.mcsProdCode || zcCatalog.isFetching}
                 className="px-6 py-2 bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 确认选择

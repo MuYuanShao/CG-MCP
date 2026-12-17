@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@com.spd.mcp.api.auth.RequirePermission("integration:manage")
 @RestController
 @RequestMapping("/api")
 public class SupplierHospitalRelationController {

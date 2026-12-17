@@ -50,12 +50,13 @@ public class AuthService {
   }
 
   @Transactional
-  public AuthSession refresh(String refreshToken) {
+  public AuthSession refresh(String refreshToken, String expectedAccountId) {
     long tenantId = tenantContext.currentTenantId();
     String refreshTokenHash = hashToken(refreshToken);
-    long userId = sessionRepository.consumeActiveUserId(tenantId, refreshTokenHash)
+    var session = sessionRepository.consumeActiveSession(tenantId, refreshTokenHash, expectedAccountId)
         .orElseThrow(() -> new BusinessException("TOKEN_INVALID", "刷新凭证无效", HttpStatus.UNAUTHORIZED));
-    UserAccount user = authRepository.findActiveUserById(tenantId, userId)
+    UserAccount user = authRepository.findActiveUserById(tenantId, session.userId())
+        .filter(account -> account.authVersion() == session.authVersion())
         .orElseThrow(() -> new BusinessException("TOKEN_INVALID", "刷新凭证无效", HttpStatus.UNAUTHORIZED));
     return issueSession(tenantId, user);
   }
@@ -67,15 +68,17 @@ public class AuthService {
 
   private AuthSession issueSession(long tenantId, UserAccount user) {
     Set<String> permissions = authRepository.findPermissions(tenantId, user.id());
-    String accessToken = tokenService.issue(tenantId, user.username(), user.role(), permissions);
+    String accessToken = tokenService.bindAccount(tokenService.issue(tenantId, user.username(), user.role(), permissions), user);
     String refreshToken = newRefreshToken();
     sessionRepository.create(
         idGenerator.nextId("sys_user_session"),
         tenantId,
         user.id(),
+        user.authVersion(),
         hashToken(refreshToken),
         Instant.now().plusSeconds(tokenService.refreshTtlSeconds()));
-    return new AuthSession(new LoginResponse(accessToken, user.username(), user.role(), permissions), refreshToken);
+    return new AuthSession(
+        new LoginResponse(accessToken, user.username(), user.role(), permissions, user.id().toString()), refreshToken);
   }
 
   private String newRefreshToken() {
